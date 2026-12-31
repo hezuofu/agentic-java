@@ -59,21 +59,62 @@ public final class Messages {
             return "";
         }
         List<Model.Item> items = response.items();
-        if (items.isEmpty()) {
-            return "";
-        }
-        List<Model.Item> assistant = new ArrayList<>();
+        List<Model.Item> filtered = new ArrayList<>();
         for (Model.Item item : items) {
-            if (item.kind() == Model.Kind.ASSISTANT
-                    && (!excludeCommentary || !isCommentary(item))) {
-                assistant.add(item);
+            if (!excludeCommentary || !isCommentary(item)) {
+                filtered.add(item);
             }
         }
-        if (assistant.isEmpty()) {
+        if (filtered.isEmpty()) {
             return "";
         }
-        String text = getTextFromOutputMessage(assistant.get(assistant.size() - 1));
-        return text == null ? "" : text;
+        boolean sawSegmenter = false;
+        boolean onlyMessagesAndSegmenters = true;
+        for (Model.Item item : filtered) {
+            boolean message = item.kind() == Model.Kind.SYSTEM
+                    || item.kind() == Model.Kind.USER
+                    || item.kind() == Model.Kind.ASSISTANT;
+            boolean segmenter = isSegmenter(item);
+            if (segmenter) {
+                sawSegmenter = true;
+            }
+            if (!message && !segmenter) {
+                onlyMessagesAndSegmenters = false;
+            }
+        }
+        if (sawSegmenter && onlyMessagesAndSegmenters) {
+            StringBuilder joined = new StringBuilder();
+            for (Model.Item item : filtered) {
+                if (item.kind() != Model.Kind.ASSISTANT) {
+                    continue;
+                }
+                String piece = getTextFromOutputMessage(item);
+                if (piece != null) {
+                    joined.append(piece);
+                }
+            }
+            return joined.toString();
+        }
+        for (int i = filtered.size() - 1; i >= 0; i--) {
+            Model.Item item = filtered.get(i);
+            if (item.kind() != Model.Kind.ASSISTANT) {
+                continue;
+            }
+            String text = getTextFromOutputMessage(item);
+            return text == null ? "" : text;
+        }
+        return "";
+    }
+
+    /** Returns whether the assistant item is marked {@code phase: "commentary"}. */
+    public static boolean isCommentary(Model.Item item) {
+        return "commentary".equals(item.data().path("phase").asText());
+    }
+
+    private static boolean isSegmenter(Model.Item item) {
+        String type = item.data() == null ? "" : item.data().path("type").asText("");
+        return "reasoning".equals(type) || "tool_search_call".equals(type)
+                || "tool_search_output".equals(type);
     }
 
     private static String collect(Model.Item item, String type, String field) {
@@ -104,9 +145,5 @@ public final class Messages {
         }
         JsonNode content = data.path("content");
         return content.isArray() ? content : null;
-    }
-
-    private static boolean isCommentary(Model.Item item) {
-        return "commentary".equals(item.data().path("phase").asText());
     }
 }

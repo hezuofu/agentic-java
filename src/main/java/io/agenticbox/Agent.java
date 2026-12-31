@@ -495,6 +495,11 @@ public final class Agent {
                 serialized = io.agenticbox.serialization.SerializedTool.Computer.of(computer);
             } else if (tool instanceof io.agenticbox.tools.hosted.ShellTool shell) {
                 serialized = io.agenticbox.serialization.SerializedTool.Shell.of(shell);
+            } else if (tool instanceof io.agenticbox.tools.hosted.HostedMcpTool hostedMcp) {
+                // The wire definition mirrors the reference: {type:'hosted_tool', name:'hosted_mcp',
+                // providerData:{type:'mcp', ...}}; the platform executes the MCP calls server-side.
+                serialized = new io.agenticbox.serialization.SerializedTool.Hosted(
+                        hostedMcp.type(), hostedMcp.name(), hostedMcp.data().toJson());
             } else {
                 serialized = io.agenticbox.serialization.SerializedTool.ApplyPatch.of(
                         (io.agenticbox.tools.hosted.ApplyPatchTool) tool);

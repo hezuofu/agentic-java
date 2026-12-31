@@ -502,7 +502,7 @@ public final class LocalWorkspaceMaterializer {
             return repository;
         }
         String host = entry.host() == null || entry.host().isEmpty() ? "github.com" : entry.host();
-        return "https://" + host + "/" + repository;
+        return "https://" + host + "/" + repository + ".git";
     }
 
     private record ProcessResult(int status, String stdout, String stderr) {
@@ -887,10 +887,27 @@ public final class LocalWorkspaceMaterializer {
                     }
                 }
             }
-            Files.deleteIfExists(path);
+            deletePossiblyReadOnly(path);
         } catch (IOException error) {
             throw new UserError("Failed to remove materialization path: " + path + ": "
                     + error.getMessage());
+        }
+    }
+
+    /**
+     * git marks pack and object files read-only, and on Windows the DOS read-only attribute
+     * makes the plain delete fail; clear it once and retry before giving up.
+     */
+    private static void deletePossiblyReadOnly(Path path) throws IOException {
+        try {
+            Files.deleteIfExists(path);
+        } catch (java.nio.file.AccessDeniedException firstFailure) {
+            try {
+                Files.setAttribute(path, "dos:readonly", false, LinkOption.NOFOLLOW_LINKS);
+                Files.deleteIfExists(path);
+            } catch (IOException | UnsupportedOperationException retriedFailure) {
+                throw firstFailure;
+            }
         }
     }
 

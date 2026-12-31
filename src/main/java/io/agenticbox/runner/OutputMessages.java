@@ -98,11 +98,14 @@ public final class OutputMessages {
     }
 
     /**
-     * The refusal a response reports, following the reference's scan: the first assistant message
-     * decides, and a message that also carries text is a completed answer rather than a refusal.
+     * The refusal a response reports, following the reference's scan: the <em>last</em> assistant
+     * message decides (the scan runs backwards over the turn's items), and a message that also
+     * carries text is a completed answer rather than a refusal. A {@code commentary}-phased
+     * message before the refusal therefore never hides it.
      */
     public static String refusalIn(List<Model.Item> items) {
-        for (var item : items) {
+        for (int i = items.size() - 1; i >= 0; i--) {
+            var item = items.get(i);
             if (item == null || item.kind() != Model.Kind.ASSISTANT) {
                 continue;
             }

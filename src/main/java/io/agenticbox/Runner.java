@@ -1154,7 +1154,14 @@ public final class Runner {
                 // A restored call whose tool the run still does not configure keeps the placeholder
                 // rebuilt from checkpoint metadata, so invoking it fails loudly instead of vanishing.
                 frame.restoredTools.forEach((name, restored) -> frame.enabled.putIfAbsent(name, restored));
-            }
+                // Hosted MCP approval callbacks need the server definitions again; the frame map is
+                // runtime-only, so a resumed frame rebuilds it from the parked response.
+                if (frame.pending.stream().anyMatch(Runner::isHostedMcpApprovalCall)
+                        && frame.hostedMcpTools.isEmpty()) {
+                    frame.hostedMcpTools = hostedMcpTools(frame, frame.agent,
+                            frame.lastResponse == null ? List.of() : frame.lastResponse.items(),
+                            frame.enabled);
+                }            }
             while (true) {
                 try {
                     state.options.cancellation().check();
@@ -1223,11 +1230,22 @@ public final class Runner {
                             if (item.kind() == TOOL_CALL && frame.ignoredHandoffs.containsKey(item.id())) return;
                             append(state, frame, item);
                         });
-                        var hostedResults = executeHostedCalls(state, frame, agent, response.items(), enabledActions);
+                        frame.hostedMcpTools = hostedMcpTools(frame, agent,
+                                response.items(), enabledActions);
+                        var hostedResults = executeHostedCalls(state, frame, agent, response.items(),
+                                enabledActions, frame.hostedMcpTools);
                         for (var hostedResult : hostedResults) append(state, frame, hostedResult);
                         var toolSearchResults = executeToolSearchCalls(state, agent, response.items(), enabledActions);
                         for (var toolSearchResult : toolSearchResults) append(state, frame, toolSearchResult);
+                        var approvalCalls = hostedMcpApprovalCalls(frame, agent, response.items());
                         if (calls.isEmpty()) {
+                            if (!approvalCalls.isEmpty()) {
+                                // The response asked for hosted MCP approvals only; park on them like
+                                // function approvals instead of finishing on the call response.
+                                frame.pending = approvalCalls;
+                                frame.index = 0;
+                                continue;
+                            }
                             if (!hostedResults.isEmpty() || !toolSearchResults.isEmpty()) {
                                 // Hosted calls / client tool searches were answered with their output
                                 // items; continue to the next turn so the model can read those results
@@ -1246,7 +1264,8 @@ public final class Runner {
                                 if (completed != null) return completed;
                                 continue;
                             }
-                            var value = finalValue(agent, response.items());
+                            var value = finalValue(state, agent, response);
+                            if (value == null) continue;
                             var completed = finish(state, value);
                             if (completed != null) return completed;
                         } else {
@@ -1256,6 +1275,13 @@ public final class Runner {
                                             .filter(item -> !frame.ignoredHandoffs.containsKey(item.id()))
                                             .toList();
                             frame.index = 0;
+                            if (!approvalCalls.isEmpty()) {
+                                // Hosted MCP approval requests run after the function calls of the
+                                // batch, mirroring the reference answering approvals in the same turn.
+                                var merged = new ArrayList<Model.Item>(frame.pending);
+                                merged.addAll(approvalCalls);
+                                frame.pending = List.copyOf(merged);
+                            }
                         }
                         continue;
                     }
@@ -1280,6 +1306,18 @@ public final class Runner {
                                 formatToolError(state, agent, io.agenticbox.runner.ToolErrorKind.TOOL_NOT_FOUND,
                                         io.agenticbox.runner.ToolErrorFormatterArgs.ToolType.FUNCTION,
                                         missingTool, call.id(), defaultNotFound)));
+                        frame.index++;
+                        continue;
+                    }
+                    if (isHostedMcpApprovalCall(call)) {
+                        // A synthetic pending call for a hosted MCP approval request: the model asked
+                        // the platform to approve an MCP tool call, and the decision comes from the
+                        // resume decision, a stored approval, or the tool's onApproval callback — or
+                        // the run parks on it for a human decision, exactly like function approvals.
+                        var outcome = handleHostedMcpApproval(state, frame, agent, call, decision);
+                        if (outcome.paused() != null) return outcome.paused();
+                        for (var responseItem : outcome.items()) append(state, frame, responseItem);
+                        if (outcome.consumedDecision()) decision = null;
                         frame.index++;
                         continue;
                     }
@@ -1986,12 +2024,8 @@ public final class Runner {
      */
     private List<Model.Item> executeHostedCalls(State state, Frame frame, Agent agent,
                                                 List<Model.Item> responseItems,
-                                                Map<String, Agent.Action> enabledActions) {
-        var history = new ArrayList<Model.Item>(state.stack.element().history);
-        history.addAll(responseItems);
-        var hostedMcpTools = io.agenticbox.runner.LoadedDeferredToolState
-                .collectFromHistory(history, agent.name())
-                .hostedMcpTools(Set.of());
+                                                Map<String, Agent.Action> enabledActions,
+                                                Map<String, io.agenticbox.types.ProviderData.HostedMCPTool> hostedMcpTools) {
         var processed = io.agenticbox.runner.ModelOutputs.process(
                 agent, enabledActions, responseItems, hostedMcpTools);
         var results = new ArrayList<Model.Item>();
@@ -2026,6 +2060,184 @@ public final class Runner {
             results.add(item);
         }
         return results;
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Hosted MCP approval requests (mirrors runner/mcpApprovals.ts)
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * Builds the hosted MCP tool map for one model step: definitions seeded from tool-search
+     * history, overridden by the {@code hosted_mcp} tools the agent attaches (agent configuration
+     * is authoritative over what earlier responses carried).
+     */
+    private static Map<String, io.agenticbox.types.ProviderData.HostedMCPTool> hostedMcpTools(
+            Frame frame, Agent agent, List<Model.Item> responseItems,
+            Map<String, Agent.Action> enabledActions) {
+        var history = new ArrayList<Model.Item>(frame.history);
+        history.addAll(responseItems);
+        var tools = io.agenticbox.runner.LoadedDeferredToolState
+                .collectFromHistory(history, agent.name())
+                .hostedMcpTools(Set.of());
+        for (var action : enabledActions.values()) {
+            if (action instanceof Agent.Hosted hosted
+                    && hosted.tool() instanceof io.agenticbox.tools.hosted.HostedMcpTool mcp) {
+                tools.put(mcp.data().serverLabel(), mcp.data());
+            }
+        }
+        return tools;
+    }
+
+    /**
+     * Builds the synthetic pending calls for the hosted MCP approval requests one model response
+     * emitted. Each call carries the request's provider data ({@code type: mcp_approval_request})
+     * so the pending-call loop can resolve it; the name is the approval state key the reference
+     * uses for approval records.
+     */
+    private static List<Model.Item> hostedMcpApprovalCalls(Frame frame, Agent agent,
+                                                           List<Model.Item> responseItems) {
+        var calls = new ArrayList<Model.Item>();
+        for (var item : responseItems) {
+            if (item.kind() == Model.Kind.TOOL_CALL) continue;
+            var protocol = io.agenticbox.runner.ItemBridge.protocolJson(item);
+            if (protocol == null || !protocol.isObject()) continue;
+            if (!"hosted_tool_call".equals(protocol.path("type").asText())) continue;
+            var providerData = protocol.path("providerData");
+            if (!"mcp_approval_request".equals(providerData.path("type").asText())) continue;
+            var request = io.agenticbox.types.ProviderData.HostedMCPApprovalRequest.fromJson(providerData);
+            if (frame.hostedMcpTools.get(request.serverLabel()) == null) {
+                throw new io.agenticbox.error.ModelBehaviorException("MCP server ("
+                        + request.serverLabel() + ") not found in Agent (" + agent.name() + ")");
+            }
+            calls.add(new Model.Item(Model.Kind.TOOL_CALL, request.id(),
+                    hostedMcpApprovalToolName(request), providerData));
+        }
+        return calls;
+    }
+
+    /** Mirrors {@code getHostedMcpApprovalToolName}: the state key when the identity is complete. */
+    private static String hostedMcpApprovalToolName(
+            io.agenticbox.types.ProviderData.HostedMCPApprovalRequest request) {
+        if (!request.serverLabel().isEmpty() && !request.name().isEmpty()) {
+            try {
+                return JSON.writeValueAsString(
+                        List.of("hosted_mcp", request.serverLabel(), request.name()));
+            } catch (com.fasterxml.jackson.core.JsonProcessingException failure) {
+                throw new IllegalStateException("Unable to encode hosted MCP approval state key",
+                        failure);
+            }
+        }
+        return request.name();
+    }
+
+    /** Whether a pending call is the synthetic marker of a hosted MCP approval request. */
+    private static boolean isHostedMcpApprovalCall(Model.Item call) {
+        return call.kind() == Model.Kind.TOOL_CALL && call.data() != null && call.data().isObject()
+                && "mcp_approval_request".equals(call.data().path("type").asText())
+                && call.data().has("server_label");
+    }
+
+    /** The result of resolving one hosted MCP approval request inside the pending-call loop. */
+    private record HostedApprovalOutcome(List<Model.Item> items, Paused paused,
+                                         boolean consumedDecision) {
+        static HostedApprovalOutcome of(List<Model.Item> items, boolean consumedDecision) {
+            return new HostedApprovalOutcome(items, null, consumedDecision);
+        }
+
+        static HostedApprovalOutcome paused(Paused paused) {
+            return new HostedApprovalOutcome(List.of(), paused, false);
+        }
+    }
+
+    /**
+     * Resolves one hosted MCP approval request, mirroring {@code handleHostedMcpApprovals}: a
+     * resume decision or stored approval wins, then the tool's {@code onApproval} callback, and
+     * otherwise the run parks for a human decision.
+     */
+    private HostedApprovalOutcome handleHostedMcpApproval(State state, Frame frame, Agent agent,
+                                                          Model.Item call,
+                                                          ApprovalDecision decision) {
+        var request = call.data();
+        String requestId = call.id();
+        String approvalToolName = call.name();
+        var mcpTool = frame.hostedMcpTools.get(request.path("server_label").asText());
+        boolean approved;
+        String reason = null;
+        boolean consumed = false;
+        if (decision != null) {
+            state.approvals.record(agent.name(), approvalToolName, requestId,
+                    decision.approved(), decision.always(), decision.message());
+            approved = decision.approved();
+            reason = decision.message();
+            consumed = true;
+        } else {
+            var stored = state.approvals.resolve(agent.name(), approvalToolName, requestId);
+            if (stored.decision() != null) {
+                approved = stored.decision();
+                reason = stored.rejectionMessage();
+            } else if (mcpTool != null && mcpTool.onApproval() != null) {
+                var context = context(state, call.id());
+                io.agenticbox.types.ProviderData.HostedMCPApprovalFunction.ApprovalResult result;
+                try {
+                    result = mcpTool.onApproval().apply(context, request.deepCopy());
+                    context.cancellation().check();
+                } catch (CancellationException failure) {
+                    throw failure;
+                } catch (InterruptedException interrupted) {
+                    throw cancelled();
+                } catch (Exception failure) {
+                    throw new RunException(TOOL, "Hosted MCP approval callback failed");
+                }
+                if (result == null) {
+                    throw new RunException(TOOL, "Hosted MCP approval callback returned no result");
+                }
+                state.approvals.record(agent.name(), approvalToolName, requestId,
+                        result.approve(), false, result.reason());
+                approved = result.approve();
+                reason = result.reason();
+            } else {
+                return HostedApprovalOutcome.paused(parkForHostedApproval(state, frame, agent, call));
+            }
+        }
+        return HostedApprovalOutcome.of(
+                List.of(hostedMcpApprovalResponse(requestId, approved, approved ? null : reason)),
+                consumed);
+    }
+
+    /** The {@code mcp_approval_response} hosted item that answers one approval request. */
+    private static Model.Item hostedMcpApprovalResponse(String requestId, boolean approved,
+                                                        String reason) {
+        var payload = JSON.createObjectNode();
+        payload.put("type", "hosted_tool_call");
+        payload.put("name", "mcp_approval_response");
+        payload.put("callId", requestId == null ? "" : requestId);
+        payload.put("status", "completed");
+        var providerData = payload.putObject("providerData");
+        providerData.put("approve", approved);
+        providerData.put("approval_request_id", requestId == null ? "" : requestId);
+        if (reason != null) providerData.put("reason", reason);
+        return new Model.Item(OTHER, null, null, payload);
+    }
+
+    /** Parks the run on an undecided hosted MCP approval request, like a function approval. */
+    private Paused parkForHostedApproval(State state, Frame frame, Agent agent, Model.Item call) {
+        emit(state, EventType.APPROVAL_REQUIRED, call.id(), null);
+        String token = UUID.randomUUID().toString();
+        state.parkedAtInterruption = true;
+        // A pause is only reachable after the provider accepted the response, so the checkpoint
+        // records that acceptance and the server owner it belongs to.
+        if (io.agenticbox.runner.ServerConversationTracker.getServerConversationOwner(
+                state.conversationId, state.previousResponseId) != null) {
+            state.acceptedResponse = true;
+        }
+        interruptSandbox(state);
+        closeAgentToolStreams(state);
+        if (durable == null) checkpoints.put(token, state);
+        else durable.store().save(token, encode(state));
+        return new Paused(state.id, token, agent.name(), call, state.usage,
+                state.toolInputGuardrailResults, state.toolOutputGuardrailResults,
+                state.inputGuardrailResults, state.outputGuardrailResults,
+                state.reasoningItemIdPolicy, state.originalInput, state.newItems);
     }
 
     /**
@@ -2897,19 +3109,65 @@ public final class Runner {
         }
     }
 
-    private static JsonNode finalValue(Agent agent, List<Model.Item> items) {
+    /**
+     * The final-output candidate a completed model turn produced, or {@code null} when the turn
+     * produced no answer and the drive loop must run the model again (the turn budget ends the
+     * run). Mirrors the reference's turn-resolution tail: a {@code commentary}-phased assistant
+     * message stays in history and streaming events but its text is never the structured answer,
+     * a segmented reply (messages split around reasoning or tool-search items) joins its message
+     * texts, and a structured agent parses the resulting text as JSON.
+     */
+    private JsonNode finalValue(State state, Agent agent, Model.Response response) {
+        var items = response.items();
         if (items.isEmpty()) throw new RunException(PROTOCOL, "Model supplied no final output");
-        if (!agent.outputSchema.isNull()) {
+        boolean structured = agent.outputSchema != null && !agent.outputSchema.isNull();
+
+        // Scripted models may hand the structured value directly as item data (a bare object or
+        // text node instead of a message envelope); the reference reaches the same value through
+        // the parsed assistant text, so that shape is accepted as-is.
+        boolean messageShaped = false;
+        for (var item : items) {
+            if (item.kind() == Model.Kind.ASSISTANT
+                    && io.agenticbox.runner.OutputMessages.isAssistantMessage(item.data())) {
+                messageShaped = true;
+                break;
+            }
+        }
+        if (structured && !messageShaped) {
             if (items.size() != 1) throw new RunException(PROTOCOL, "Structured output requires one assistant item");
             return items.get(0).data();
         }
-        var text = new StringBuilder();
-        for (var item : items) {
+
+        String lastMessageText = null;
+        for (int i = items.size() - 1; i >= 0; i--) {
+            var item = items.get(i);
+            if (item.kind() != Model.Kind.ASSISTANT) continue;
+            if (structured && io.agenticbox.utils.Messages.isCommentary(item)) continue;
             var piece = io.agenticbox.runner.OutputMessages.textOf(item);
-            if (piece == null) throw new RunException(PROTOCOL, "Expected text final output");
-            text.append(piece);
+            if (piece == null) continue;
+            lastMessageText = piece;
+            break;
         }
-        return Agent.json(text.toString());
+        var potential = io.agenticbox.utils.Messages.getOutputText(response, structured);
+        if (potential == null || potential.isEmpty()) potential = lastMessageText;
+
+        if (potential == null || potential.isEmpty()) {
+            // No answer this turn (e.g. commentary only): run the model again, exactly as the
+            // reference's next_step_run_again; the exhausted turn budget fails the run.
+            return null;
+        }
+        if (!structured) return Agent.json(potential);
+        try {
+            return JSON.readTree(potential);
+        } catch (java.io.IOException error) {
+            // Malformed structured text is a model-behavior failure its handlers may answer,
+            // mirroring the reference's processFinalOutput path.
+            var outputError = new io.agenticbox.error.ModelBehaviorException(
+                    "Failed to parse final output: " + error.getMessage());
+            var handled = prepareRunErrorFinalOutput(state, agent, outputError);
+            if (handled != null) return handled.finalOutput();
+            throw outputError;
+        }
     }
 
     /** Message the reference substitutes for tool failures when sensitive data must not leak. */
@@ -5063,6 +5321,12 @@ public final class Runner {
                 java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         /** Structured input of the agent-tool invocation this frame runs, when available. */
         private Object toolInput;
+        /**
+         * Hosted MCP tools for the current model step, by server label: agent-attached
+         * {@code hosted_mcp} tools override the definitions seeded from tool-search history.
+         * Runtime only; a resumed frame rebuilds it from the parked response and agent actions.
+         */
+        private Map<String, io.agenticbox.types.ProviderData.HostedMCPTool> hostedMcpTools = Map.of();
         /** Caller-supplied context override for a nested agent-tool run, when configured. */
         private Object contextOverride;
         private boolean hasContextOverride;

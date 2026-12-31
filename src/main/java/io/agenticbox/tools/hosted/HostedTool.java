@@ -5,7 +5,7 @@ package io.agenticbox.tools.hosted;
  * field used by the TypeScript tool types ({@code 'computer'}, {@code 'shell'},
  * {@code 'apply_patch'}).
  */
-public sealed interface HostedTool permits ComputerTool, ShellTool, ApplyPatchTool {
+public sealed interface HostedTool permits ComputerTool, ShellTool, ApplyPatchTool, HostedMcpTool {
     String type();
 
     String name();
