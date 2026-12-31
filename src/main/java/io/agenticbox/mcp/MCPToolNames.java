@@ -39,27 +39,75 @@ public final class MCPToolNames {
 
     /** Returns the external (credential/query/fragment-redacted) server name. */
     public static String externalServerName(String name) {
+        if (name == null) {
+            return null;
+        }
         String prefix = URL_NAME_PREFIXES.stream().filter(name::startsWith).findFirst().orElse(null);
         String candidate = prefix == null ? name : name.substring(prefix.length());
-        try {
-            URI uri = new URI(candidate);
-            String scheme = uri.getScheme();
-            if (scheme == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) {
-                return invalidOrOriginal(name, candidate, prefix);
-            }
-            if (uri.getRawUserInfo() == null && uri.getRawQuery() == null && uri.getRawFragment() == null) {
-                return name;
-            }
-            String authority = uri.getRawAuthority();
-            if (authority == null) return invalidOrOriginal(name, candidate, prefix);
-            int at = authority.lastIndexOf('@');
-            if (at >= 0) authority = authority.substring(at + 1);
-            String path = uri.getRawPath() == null ? "" : uri.getRawPath();
-            return (prefix == null ? "" : prefix) + scheme + "://" + authority + path;
-        } catch (Exception invalid) {
-            return invalidOrOriginal(name, candidate, prefix);
+        EndpointRedaction info = endpointRedaction(candidate);
+        if (info == null) {
+            // A credential-free http(s) endpoint keeps its exact spelling, as the reference does.
+            return name;
         }
+        if (info.sensitive()) {
+            return (prefix == null ? "" : prefix) + info.baseUrl();
+        }
+        return invalidOrOriginal(name, candidate, prefix);
     }
+
+    /**
+     * Classification of one endpoint string, mirroring {@code getEndpointRedactionInfo} in
+     * {@code mcpLogging.ts}:
+     *
+     * @return {@code null} for a valid credential-free http(s) URL (nothing to redact),
+     *     {@code sensitive=true} with the redacted origin plus path when the URL carries
+     *     credentials, a query string or a fragment, and {@code sensitive=false} when the string is
+     *     not an absolute http(s) URL
+     */
+    static EndpointRedaction endpointRedaction(String candidate) {
+        if (candidate == null) {
+            return new EndpointRedaction(false, null);
+        }
+        URI uri;
+        try {
+            uri = new URI(candidate);
+        } catch (Exception invalid) {
+            return new EndpointRedaction(false, null);
+        }
+        String scheme = uri.getScheme();
+        if (scheme == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) {
+            return new EndpointRedaction(false, null);
+        }
+        String host = uri.getHost();
+        // A URL such as `https://user:password@` parses without a host: the reference treats it as
+        // an invalid endpoint, never as a host it could print.
+        if (host == null || host.isEmpty() || uri.getRawAuthority() == null) {
+            return new EndpointRedaction(false, null);
+        }
+        boolean credentials = uri.getRawUserInfo() != null && !uri.getRawUserInfo().isEmpty();
+        boolean query = uri.getRawQuery() != null && !uri.getRawQuery().isEmpty();
+        boolean fragment = uri.getRawFragment() != null && !uri.getRawFragment().isEmpty();
+        if (!credentials && !query && !fragment) {
+            return null;
+        }
+        int port = uri.getPort();
+        boolean defaultPort = port == -1
+                || (port == 80 && scheme.equalsIgnoreCase("http"))
+                || (port == 443 && scheme.equalsIgnoreCase("https"));
+        String authority = host.toLowerCase(java.util.Locale.ROOT)
+                + (defaultPort ? "" : ":" + port);
+        String path = uri.getRawPath() == null ? "" : uri.getRawPath();
+        return new EndpointRedaction(true,
+                scheme.toLowerCase(java.util.Locale.ROOT) + "://" + authority + path);
+    }
+
+    /**
+     * Outcome of {@link #endpointRedaction}.
+     *
+     * @param sensitive whether the endpoint carried material that must not be printed
+     * @param baseUrl credential-free form of a sensitive endpoint, else null
+     */
+    record EndpointRedaction(boolean sensitive, String baseUrl) {}
 
     private static String invalidOrOriginal(String original, String candidate, String prefix) {
         if (prefix != null) return prefix + INVALID_URL_DERIVED_NAME;

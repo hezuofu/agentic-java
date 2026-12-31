@@ -147,3 +147,4 @@ class FilesystemPatchParserTest {
                 .startsWith("Invalid apply_patch operation: "));
     }
 }
+

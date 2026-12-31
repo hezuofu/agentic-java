@@ -113,3 +113,5 @@ class SandboxPromptRenderersTest {
         assertEquals(LocalFileIoProtection.AUTO, LocalFileIoProtection.fromWireValue("bogus"));
     }
 }
+
+

@@ -10,7 +10,11 @@ import java.util.Set;
  * @param closeTarget which owned sessions to close, and by extension which ones stay alive
  * @param forgetLivePreservedSessions drop remembered live-reuse handles after closing
  * @param removeFreshCreationSessionsFromSandboxState drop closed sessions from the persisted state
- * @param snapshotRetention whether snapshots referenced by preserved sessions must survive cleanup
+ * @param snapshotRetention recorded snapshot-retention decision; it triggers no backend action.
+ *     The reference cleanup never deletes snapshots either — its only snapshot removal is
+ *     {@code replaceLocalSnapshot}, ported in {@code LocalSnapshots} — and the {@code SandboxSession}
+ *     SPI on both sides has no snapshot deletion operation. The field records the decision for
+ *     callers and tests only.
  * @param deferredError a failure to raise after cleanup finishes, or null
  */
 public record SandboxCleanupPlan(
@@ -42,11 +46,14 @@ public record SandboxCleanupPlan(
         }
     }
 
-    /** Snapshot lifetime decided by the plan. */
+    /**
+     * Snapshot lifetime decided by the plan. Recording only: cleanup does not delete snapshots
+     * (neither does the reference cleanup), so no backend action is implied by either value.
+     */
     public enum SnapshotRetention {
-        /** Nothing references these snapshots any more, so they may be deleted. */
+        /** Nothing references these snapshots any more; the decision records they need not be kept. */
         DELETE,
-        /** Referenced by preserved sessions; must survive cleanup. */
+        /** Referenced by preserved sessions; the decision records they must survive cleanup. */
         RETAIN
     }
 }

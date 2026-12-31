@@ -128,16 +128,35 @@ public record RunState(
     /** One entry of the agent frame stack (handoffs push a frame per agent). */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Frame(String agent, List<Model.Item> history, List<Model.Item> pending, int index,
-                        Model.Response lastResponse) {
+                        Model.Response lastResponse,
+                        /**
+                         * Serialized wire shape of the tool each pending call names, by call id, as the
+                         * reference's serialized processed response keeps it. A resumed run cannot look the
+                         * tool up in the agent (sandbox capability tools and discovered MCP tools are not
+                         * static actions), so the metadata lets it rebuild a placeholder that fails loudly
+                         * instead of rejecting the checkpoint. Absent when nothing is pending or in older
+                         * checkpoints.
+                         */
+                        @JsonProperty("pendingTools")
+                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                        Map<String, com.fasterxml.jackson.databind.JsonNode> pendingTools) {
         public Frame {
             agent = Objects.requireNonNull(agent, "frame agent");
             history = history == null ? List.of() : List.copyOf(history);
             pending = pending == null ? List.of() : List.copyOf(pending);
+            pendingTools = pendingTools == null || pendingTools.isEmpty()
+                    ? null : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(pendingTools));
         }
 
         /** A frame whose last model response is not persisted (a run that never called the model). */
         public Frame(String agent, List<Model.Item> history, List<Model.Item> pending, int index) {
-            this(agent, history, pending, index, null);
+            this(agent, history, pending, index, null, null);
+        }
+
+        /** A frame whose pending calls carry no serialized tool metadata. */
+        public Frame(String agent, List<Model.Item> history, List<Model.Item> pending, int index,
+                     Model.Response lastResponse) {
+            this(agent, history, pending, index, lastResponse, null);
         }
     }
 
@@ -311,9 +330,9 @@ public record RunState(
             toolInputGuardrailResults, toolOutputGuardrailResults, inputGuardrailResults,
             outputGuardrailResults, approvals, approvalInvocations, frames, previousResponseId,
             conversationId, sandbox, trace, currentAgentSpan, pendingInput, toolUseTracker,
-            noActiveAgentRun, reasoningItemIdPolicy, historyTransaction, completedToolInvocations,
-            ambiguousToolInvocationCallIds, acceptedResponse, acceptedResponseProcessingStarted,
-            acceptedResponseFinalizationStarted, blockedSessionStartIndex);
+            noActiveAgentRun, reasoningItemIdPolicy, null, null, null, acceptedResponse,
+            acceptedResponseProcessingStarted, acceptedResponseFinalizationStarted,
+            blockedSessionStartIndex);
     }
 
     /** True when this state carries a tracing payload to restore. */
@@ -330,9 +349,9 @@ public record RunState(
             toolInputGuardrailResults, toolOutputGuardrailResults, inputGuardrailResults,
             outputGuardrailResults, approvals, approvalInvocations, frames, previousResponseId,
             conversationId, sandbox, trace, currentAgentSpan, pendingInput, toolUseTracker,
-            noActiveAgentRun, reasoningItemIdPolicy, historyTransaction, completedToolInvocations,
-            ambiguousToolInvocationCallIds, acceptedResponse, acceptedResponseProcessingStarted,
-            acceptedResponseFinalizationStarted, blockedSessionStartIndex);
+            noActiveAgentRun, reasoningItemIdPolicy, null, null, null, acceptedResponse,
+            acceptedResponseProcessingStarted, acceptedResponseFinalizationStarted,
+            blockedSessionStartIndex);
     }
 
     /** True unless the checkpoint explicitly recorded a finished agent run. */
@@ -394,9 +413,9 @@ public record RunState(
             toolInputGuardrailResults, toolOutputGuardrailResults, inputGuardrailResults,
             outputGuardrailResults, approvals, approvalInvocations, frames, previousResponseId,
             conversationId, sandbox, trace, currentAgentSpan, pendingInput, toolUseTracker,
-            noActiveAgentRun, reasoningItemIdPolicy, historyTransaction, completedToolInvocations,
-            ambiguousToolInvocationCallIds, acceptedResponse, acceptedResponseProcessingStarted,
-            acceptedResponseFinalizationStarted, blockedSessionStartIndex);
+            noActiveAgentRun, reasoningItemIdPolicy, null, null, null, acceptedResponse,
+            acceptedResponseProcessingStarted, acceptedResponseFinalizationStarted,
+            blockedSessionStartIndex);
     }
 
     /** Same state with the pending session write replaced; the record itself stays immutable. */
@@ -407,9 +426,9 @@ public record RunState(
             toolInputGuardrailResults, toolOutputGuardrailResults, inputGuardrailResults,
             outputGuardrailResults, approvals, approvalInvocations, frames, previousResponseId,
             conversationId, sandbox, trace, currentAgentSpan, pendingInput, toolUseTracker,
-            noActiveAgentRun, reasoningItemIdPolicy, historyTransaction, completedToolInvocations,
-            ambiguousToolInvocationCallIds, acceptedResponse, acceptedResponseProcessingStarted,
-            acceptedResponseFinalizationStarted, blockedSessionStartIndex);
+            noActiveAgentRun, reasoningItemIdPolicy, null, null, null, acceptedResponse,
+            acceptedResponseProcessingStarted, acceptedResponseFinalizationStarted,
+            blockedSessionStartIndex);
     }
 
     /**

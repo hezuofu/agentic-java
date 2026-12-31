@@ -57,4 +57,14 @@ public final class MCPServerStreamableHttp extends AbstractMCPServer {
         builder.openConnectionOnStartup(openConnectionOnStartup);
         return McpClient.sync(builder.build()).requestTimeout(requestTimeout()).build();
     }
+
+    @Override
+    protected String transportEndpoint() {
+        return url;
+    }
+
+    @Override
+    protected String transportLabel() {
+        return "streamable HTTP";
+    }
 }

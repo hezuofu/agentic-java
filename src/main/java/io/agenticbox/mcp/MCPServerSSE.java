@@ -40,4 +40,14 @@ public final class MCPServerSSE extends AbstractMCPServer {
         }
         return McpClient.sync(builder.build()).requestTimeout(requestTimeout()).build();
     }
+
+    @Override
+    protected String transportEndpoint() {
+        return url;
+    }
+
+    @Override
+    protected String transportLabel() {
+        return "SSE";
+    }
 }

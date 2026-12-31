@@ -283,8 +283,10 @@ public interface Model {
             Objects.requireNonNull(usage);
             providerData = copy(providerData);
             rawUsage = copy(rawUsage);
-            if (items.stream().anyMatch(i -> i.kind() != Kind.ASSISTANT && i.kind() != Kind.TOOL_CALL)) {
-                throw new IllegalArgumentException("Model responses may only contain assistant items and tool calls");
+            if (items.stream().anyMatch(i -> i.kind() != Kind.ASSISTANT && i.kind() != Kind.TOOL_CALL
+                    && i.kind() != Kind.OTHER)) {
+                throw new IllegalArgumentException(
+                        "Model responses may only contain assistant items, tool calls and protocol items");
             }
         }
         @Override public JsonNode providerData() { return copy(providerData); }

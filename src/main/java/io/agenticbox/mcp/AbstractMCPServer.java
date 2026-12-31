@@ -55,6 +55,41 @@ abstract class AbstractMCPServer implements MCPServer {
     /** Build a fresh transport and client; the caller initializes and stores it. */
     protected abstract McpSyncClient buildClient();
 
+    /**
+     * The configured endpoint whose transport failures must redact credentials, or {@code null}
+     * when the transport has no endpoint to redact (a stdio subprocess, for example).
+     */
+    protected String transportEndpoint() {
+        return null;
+    }
+
+    /** Label a sanitized failure uses for this transport, e.g. {@code "SSE"}; null for none. */
+    protected String transportLabel() {
+        return null;
+    }
+
+    /**
+     * Replaces a transport failure with its sanitized form when the configured endpoint carries
+     * credentials or is invalid, mirroring {@code sanitizeMcpTransportError} where the reference's
+     * transport shim calls it. Non-HTTP transports and credential-free endpoints get the failure
+     * unchanged.
+     */
+    protected RuntimeException sanitizeTransportFailure(RuntimeException failure, String operation) {
+        String endpoint = transportEndpoint();
+        if (endpoint == null) {
+            return failure;
+        }
+        String label = transportLabel();
+        Throwable sanitized = McpLogging.sanitizeMcpTransportError(
+                failure, endpoint, label == null ? operation : label + " " + operation);
+        if (sanitized == failure) {
+            return failure;
+        }
+        return sanitized instanceof RuntimeException runtime
+                ? runtime
+                : new MCPServerException(sanitized.getMessage(), sanitized);
+    }
+
     @Override
     public String name() {
         return name;
@@ -118,7 +153,7 @@ abstract class AbstractMCPServer implements MCPServer {
                 } catch (RuntimeException ignored) {
                     // Preserve the initialization failure.
                 }
-                throw e;
+                throw sanitizeTransportFailure(e, "connect");
             }
             this.client = fresh;
         });
@@ -181,7 +216,8 @@ abstract class AbstractMCPServer implements MCPServer {
     protected McpSyncClient requireClient() {
         McpSyncClient c = client;
         if (c == null || !c.isInitialized()) {
-            throw new MCPServerException("MCP server '" + name + "' is not initialized; call connect() first");
+            throw new MCPServerException("MCP server '" + McpLogging.getMcpServerExternalName(name)
+                    + "' is not initialized; call connect() first");
         }
         return c;
     }
@@ -204,9 +240,15 @@ abstract class AbstractMCPServer implements MCPServer {
             pages++;
             if (pages > maxListPages) {
                 throw new MCPServerException(
-                        "MCP tool listing exceeded maxListPages=" + maxListPages + " for server '" + name + "'");
+                        "MCP tool listing exceeded maxListPages=" + maxListPages + " for server '"
+                                + McpLogging.getMcpServerExternalName(name) + "'");
             }
-            McpSchema.ListToolsResult page = cursor == null ? c.listTools() : c.listTools(cursor);
+            McpSchema.ListToolsResult page;
+            try {
+                page = cursor == null ? c.listTools() : c.listTools(cursor);
+            } catch (RuntimeException failure) {
+                throw sanitizeTransportFailure(failure, "list tools");
+            }
             for (McpSchema.Tool tool : page.tools()) {
                 if (!seen.add(tool.name())) {
                     throw new MCPServerException("Duplicate MCP tool name: " + tool.name());
@@ -216,7 +258,8 @@ abstract class AbstractMCPServer implements MCPServer {
             cursor = page.nextCursor();
             if (cursor != null && (pages >= maxListPages || !cursors.add(cursor))) {
                 throw new MCPServerException(
-                        "Invalid MCP tool pagination for server '" + name + "'");
+                        "Invalid MCP tool pagination for server '"
+                                + McpLogging.getMcpServerExternalName(name) + "'");
             }
         } while (cursor != null);
         assertListingIsCurrent(listingGeneration);
@@ -234,7 +277,11 @@ abstract class AbstractMCPServer implements MCPServer {
         McpSchema.CallToolRequest request = meta == null
                 ? new McpSchema.CallToolRequest(toolName, args)
                 : new McpSchema.CallToolRequest(toolName, args, meta);
-        return CallToolResult.from(c.callTool(request));
+        try {
+            return CallToolResult.from(c.callTool(request));
+        } catch (RuntimeException failure) {
+            throw sanitizeTransportFailure(failure, "tool call");
+        }
     }
 
     @Override
@@ -253,15 +300,22 @@ abstract class AbstractMCPServer implements MCPServer {
             pages++;
             if (pages > maxListPages) {
                 throw new MCPServerException(
-                        "MCP resource listing exceeded maxListPages=" + maxListPages + " for server '" + name + "'");
+                        "MCP resource listing exceeded maxListPages=" + maxListPages + " for server '"
+                                + McpLogging.getMcpServerExternalName(name) + "'");
             }
-            McpSchema.ListResourcesResult page = current == null ? c.listResources() : c.listResources(current);
+            McpSchema.ListResourcesResult page;
+            try {
+                page = current == null ? c.listResources() : c.listResources(current);
+            } catch (RuntimeException failure) {
+                throw sanitizeTransportFailure(failure, "list resources");
+            }
             for (McpSchema.Resource resource : page.resources()) {
                 out.add(MCPResource.from(resource));
             }
             current = page.nextCursor();
             if (current != null && (pages >= maxListPages || !cursors.add(current))) {
-                throw new MCPServerException("Invalid MCP resource pagination for server '" + name + "'");
+                throw new MCPServerException("Invalid MCP resource pagination for server '"
+                        + McpLogging.getMcpServerExternalName(name) + "'");
             }
         } while (current != null);
         return List.copyOf(out);
@@ -283,17 +337,24 @@ abstract class AbstractMCPServer implements MCPServer {
             pages++;
             if (pages > maxListPages) {
                 throw new MCPServerException(
-                        "MCP resource template listing exceeded maxListPages=" + maxListPages + " for server '" + name + "'");
+                        "MCP resource template listing exceeded maxListPages=" + maxListPages
+                                + " for server '" + McpLogging.getMcpServerExternalName(name) + "'");
             }
-            McpSchema.ListResourceTemplatesResult page = current == null
-                    ? c.listResourceTemplates()
-                    : c.listResourceTemplates(current);
+            McpSchema.ListResourceTemplatesResult page;
+            try {
+                page = current == null
+                        ? c.listResourceTemplates()
+                        : c.listResourceTemplates(current);
+            } catch (RuntimeException failure) {
+                throw sanitizeTransportFailure(failure, "list resource templates");
+            }
             for (McpSchema.ResourceTemplate template : page.resourceTemplates()) {
                 out.add(MCPResourceTemplate.from(template));
             }
             current = page.nextCursor();
             if (current != null && (pages >= maxListPages || !cursors.add(current))) {
-                throw new MCPServerException("Invalid MCP resource template pagination for server '" + name + "'");
+                throw new MCPServerException("Invalid MCP resource template pagination for server '"
+                        + McpLogging.getMcpServerExternalName(name) + "'");
             }
         } while (current != null);
         return List.copyOf(out);
@@ -302,7 +363,12 @@ abstract class AbstractMCPServer implements MCPServer {
     @Override
     public List<MCPResourceContent> readResource(String uri) {
         McpSyncClient c = requireClient();
-        McpSchema.ReadResourceResult result = c.readResource(new McpSchema.ReadResourceRequest(uri));
+        McpSchema.ReadResourceResult result;
+        try {
+            result = c.readResource(new McpSchema.ReadResourceRequest(uri));
+        } catch (RuntimeException failure) {
+            throw sanitizeTransportFailure(failure, "read resource");
+        }
         List<MCPResourceContent> out = new ArrayList<>();
         if (result.contents() != null) {
             for (McpSchema.ResourceContents contents : result.contents()) {
@@ -328,15 +394,22 @@ abstract class AbstractMCPServer implements MCPServer {
             pages++;
             if (pages > maxListPages) {
                 throw new MCPServerException(
-                        "MCP prompt listing exceeded maxListPages=" + maxListPages + " for server '" + name + "'");
+                        "MCP prompt listing exceeded maxListPages=" + maxListPages + " for server '"
+                                + McpLogging.getMcpServerExternalName(name) + "'");
             }
-            McpSchema.ListPromptsResult page = current == null ? c.listPrompts() : c.listPrompts(current);
+            McpSchema.ListPromptsResult page;
+            try {
+                page = current == null ? c.listPrompts() : c.listPrompts(current);
+            } catch (RuntimeException failure) {
+                throw sanitizeTransportFailure(failure, "list prompts");
+            }
             for (McpSchema.Prompt prompt : page.prompts()) {
                 out.add(MCPPrompt.from(prompt));
             }
             current = page.nextCursor();
             if (current != null && (pages >= maxListPages || !cursors.add(current))) {
-                throw new MCPServerException("Invalid MCP prompt pagination for server '" + name + "'");
+                throw new MCPServerException("Invalid MCP prompt pagination for server '"
+                        + McpLogging.getMcpServerExternalName(name) + "'");
             }
         } while (current != null);
         return List.copyOf(out);
@@ -347,7 +420,11 @@ abstract class AbstractMCPServer implements MCPServer {
         McpSyncClient c = requireClient();
         Map<String, Object> args = arguments == null ? Map.of() : arguments;
         McpSchema.GetPromptRequest request = new McpSchema.GetPromptRequest(name, args);
-        return GetPromptResult.from(c.getPrompt(request));
+        try {
+            return GetPromptResult.from(c.getPrompt(request));
+        } catch (RuntimeException failure) {
+            throw sanitizeTransportFailure(failure, "get prompt");
+        }
     }
 
     @Override

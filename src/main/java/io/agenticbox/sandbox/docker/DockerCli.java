@@ -1,7 +1,6 @@
 package io.agenticbox.sandbox.docker;
 
 import java.io.ByteArrayOutputStream;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -35,9 +34,7 @@ final class DockerCli {
 
     static Result run(List<String> args, byte[] stdin, long timeoutMs) {
         ProcessBuilder builder = new ProcessBuilder("docker");
-        for (String arg : args) {
-            builder.command().add(File.separatorChar == '\\' ? windowsArgument(arg) : arg);
-        }
+        builder.command().addAll(args);
         builder.redirectErrorStream(false);
 
         Process process;
@@ -94,25 +91,6 @@ final class DockerCli {
         if (writer != null) joinQuietly(writer);
         return new Result(exitCode, stdout.toByteArray(),
                 stderr.toString(java.nio.charset.StandardCharsets.UTF_8), timedOut, null);
-    }
-
-    private static String windowsArgument(String arg) {
-        if (!arg.isEmpty() && arg.indexOf('"') < 0 && arg.indexOf(' ') < 0 && arg.indexOf('\t') < 0) {
-            return arg;
-        }
-        // Prequote the Windows argv entry so literal quotes reach Docker instead of splitting it.
-        var quoted = new StringBuilder().append('"');
-        int backslashes = 0;
-        for (int i = 0; i < arg.length(); i++) {
-            char ch = arg.charAt(i);
-            if (ch == '\\') {
-                backslashes++;
-                continue;
-            }
-            quoted.append("\\".repeat(ch == '"' ? 2 * backslashes + 1 : backslashes)).append(ch);
-            backslashes = 0;
-        }
-        return quoted.append("\\".repeat(2 * backslashes)).append('"').toString();
     }
 
     private static Thread writeAsync(OutputStream stream, byte[] payload) {

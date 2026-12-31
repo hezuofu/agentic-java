@@ -19,6 +19,7 @@ public final class LegacySessionAdapter implements io.agenticbox.Session {
     private final Session delegate;
     private long revision;
     private List<Model.Item> lastItems;
+    private java.util.function.Supplier<Agent.Context> runContextSupplier;
 
     private LegacySessionAdapter(Session delegate) {
         this.delegate = Objects.requireNonNull(delegate);
@@ -26,6 +27,31 @@ public final class LegacySessionAdapter implements io.agenticbox.Session {
 
     public static LegacySessionAdapter of(Session session) {
         return new LegacySessionAdapter(session);
+    }
+
+    /**
+     * Binds the run context handed to a {@link Session.RunContextAwareSession} on every history
+     * operation. The runner sets this so tenant-scoped sessions see the caller context and usage.
+     */
+    public synchronized void bindRunContext(
+            java.util.function.Supplier<Agent.Context> supplier) {
+        this.runContextSupplier = supplier;
+    }
+
+    private Agent.Context currentRunContext() {
+        var supplier = runContextSupplier;
+        return supplier == null ? null : supplier.get();
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Model.Item> readItems() {
+        var context = currentRunContext();
+        if (context != null && delegate instanceof Session.RunContextAwareSession<?> raw
+                && Boolean.TRUE.equals(raw.acceptsRunContext())) {
+            return ((Session.RunContextAwareSession<Agent.Context>) raw)
+                    .getItems(Integer.MAX_VALUE, context);
+        }
+        return delegate.getItems();
     }
 
     public Session delegate() {
@@ -39,7 +65,7 @@ public final class LegacySessionAdapter implements io.agenticbox.Session {
 
     @Override
     public synchronized Snapshot snapshot() {
-        List<Model.Item> current = List.copyOf(delegate.getItems());
+        List<Model.Item> current = List.copyOf(readItems());
         reconcile(current);
         return new Snapshot(revision, lastItems);
     }
@@ -69,7 +95,7 @@ public final class LegacySessionAdapter implements io.agenticbox.Session {
         }
         var aware = (Session.OpenAIResponsesCompactionOwnershipAwareSession) delegate;
         aware.addItemsWithCompactionOwnership(additions, ownership, context);
-        lastItems = List.copyOf(delegate.getItems());
+        lastItems = List.copyOf(readItems());
         revision++;
         return true;
     }
@@ -93,8 +119,14 @@ public final class LegacySessionAdapter implements io.agenticbox.Session {
         if (additions.isEmpty()) {
             return true;
         }
-        delegate.addItems(additions);
-        lastItems = List.copyOf(delegate.getItems());
+        var context = currentRunContext();
+        if (context != null && delegate instanceof Session.RunContextAwareSession<?> raw
+                && Boolean.TRUE.equals(raw.acceptsRunContext())) {
+            ((Session.RunContextAwareSession<Agent.Context>) raw).addItems(additions, context);
+        } else {
+            delegate.addItems(additions);
+        }
+        lastItems = List.copyOf(readItems());
         revision++;
         return true;
     }

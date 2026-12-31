@@ -32,7 +32,7 @@ public final class StreamedRunResult implements Iterable<Runner.Event> {
 
     private final BlockingQueue<Object> queue = new LinkedBlockingQueue<>();
     private final AtomicReference<Runner.Result> result = new AtomicReference<>();
-    private final AtomicReference<Throwable> failure = new AtomicReference<>();
+    private final AtomicReference<Exception> failure = new AtomicReference<>();
     private final Thread worker;
     private final Cancellation cancellation;
 
@@ -40,17 +40,11 @@ public final class StreamedRunResult implements Iterable<Runner.Event> {
                               Runner.Options options) {
         Runner.Options supplied = options == null ? Runner.Options.defaults() : options;
         this.cancellation = supplied.cancellation();
-        Runner.Options streaming = new Runner.Options(supplied.maxTurns(), supplied.session(),
-                supplied.cancellation(), event -> {
-                    queue.add(event);
-                    if (supplied.stream() != null) supplied.stream().accept(event);
-                }, supplied.sessionInput(), supplied.previousResponseId(), supplied.conversationId(),
-                supplied.toolExecution(), supplied.toolNotFoundBehavior(), supplied.toolNameCollisionPolicy(),
-                supplied.reasoningItemIdPolicy(), supplied.errorHandlers());
+        Runner.Options streaming = supplied.withStream(event -> queue.add(event));
         this.worker = new Thread(() -> {
             try {
                 result.set(runner.run(agent, input, streaming));
-            } catch (Exception | Error error) {
+            } catch (Exception error) {
                 failure.set(error);
             } finally {
                 queue.add(END);
@@ -141,9 +135,10 @@ public final class StreamedRunResult implements Iterable<Runner.Event> {
      */
     public Runner.Result await() throws Exception {
         worker.join();
-        Throwable error = failure.get();
-        if (error instanceof Exception exception) throw exception;
-        if (error instanceof Error fatal) throw fatal;
+        Exception error = failure.get();
+        if (error != null) {
+            throw error;
+        }
         return result.get();
     }
 

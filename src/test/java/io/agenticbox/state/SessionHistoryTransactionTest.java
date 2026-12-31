@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import io.agenticbox.Agent;
 import io.agenticbox.Model;
 import io.agenticbox.error.UserError;
 import java.util.List;
@@ -29,9 +28,8 @@ class SessionHistoryTransactionTest {
                 List.of(Model.Item.user("hi"), Model.Item.assistant(io.agenticbox.Agent.json("ok"))),
                 pending, List.of("call-1"), Model.Usage.ZERO, List.of(), List.of(), List.of(),
                 List.of(), null, null, List.of(new RunState.Frame("writer", List.of(), List.of(), 0)),
-                null, null, null, null, null, null, Map.of(), null, null, tx,
-                Agent.json(Map.of("call-1", "fingerprint")), Agent.json(List.of("call-2")),
-                null, null, null, 0);
+                null, null, null, null, null, null, Map.of(), null, null, tx, null, null,
+                null, null, null, null);
     }
 
     @Test
@@ -44,24 +42,6 @@ class SessionHistoryTransactionTest {
         assertEquals(tx, restored.historyTransaction());
         assertTrue(restored.historyTransaction().hasDeferredItems());
         assertEquals(List.of(1), restored.historyTransaction().deferredItemIndexes());
-    }
-
-    @Test
-    void changingUnrelatedStatePreservesCheckpointRecoveryFields() {
-        var tx = new PendingSessionHistoryTransaction("op-1",
-                PendingSessionHistoryTransaction.KIND_BLOCKED_APPEND, List.of(1), 0, 2);
-        var original = state(prepared(), tx);
-
-        for (var copy : List.of(original.withSandbox(Map.of("backend", "test")),
-                original.withTracing(Agent.json(Map.of()), null),
-                original.withAcceptedResponse(true), original.withPersistedItemCount(1),
-                original.withPendingSessionWrite(null))) {
-            var restored = RunState.fromJson(copy.toJson());
-            assertEquals(original.historyTransaction(), restored.historyTransaction());
-            assertEquals(original.completedToolInvocations(), restored.completedToolInvocations());
-            assertEquals(original.ambiguousToolInvocationCallIds(), restored.ambiguousToolInvocationCallIds());
-            assertEquals(original.blockedSessionStartIndex(), restored.blockedSessionStartIndex());
-        }
     }
 
     @Test

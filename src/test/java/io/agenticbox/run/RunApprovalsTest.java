@@ -269,3 +269,4 @@ class RunApprovalsTest {
         assertNull(RunApprovals.legacyStateKeyFromStateKey("[\"unknown\",\"x\"]"));
     }
 }
+

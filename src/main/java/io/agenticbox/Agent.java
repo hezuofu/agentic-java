@@ -19,7 +19,33 @@ public final class Agent {
 
     @FunctionalInterface
     public interface Guardrail { void check(Context context, JsonNode value) throws Exception; }
-    public record Context(String runId, String agent, String callId, Cancellation cancellation) {}
+
+    /**
+     * Run identity and caller context handed to tool, guardrail, approval, handoff and hook
+     * callbacks. {@code context} and {@code usage} mirror {@code RunContext.context} and
+     * {@code RunContext.usage} in TypeScript.
+     */
+    public record Context(String runId, String agent, String callId, Cancellation cancellation,
+                          Object context, io.agenticbox.Model.Usage usage) {
+        public Context {
+            usage = usage == null ? io.agenticbox.Model.Usage.ZERO : usage;
+        }
+
+        /** Pre-context shape: no caller context and zero usage. */
+        public Context(String runId, String agent, String callId, Cancellation cancellation) {
+            this(runId, agent, callId, cancellation, null, io.agenticbox.Model.Usage.ZERO);
+        }
+
+        /** Returns a copy with the caller context replaced. */
+        public Context withContext(Object value) {
+            return new Context(runId, agent, callId, cancellation, value, usage);
+        }
+
+        /** Returns a copy with the usage snapshot replaced. */
+        public Context withUsage(io.agenticbox.Model.Usage value) {
+            return new Context(runId, agent, callId, cancellation, context, value);
+        }
+    }
 
     /**
      * Agent-level MCP configuration, mirroring {@code AgentConfiguration.mcpConfig}.
@@ -103,10 +129,26 @@ public final class Agent {
         }
     }
 
-    public sealed interface Action permits Tool, Handoff, AgentTool { Model.ToolSpec spec(); }
+    public sealed interface Action permits Tool, Handoff, AgentTool, Hosted { Model.ToolSpec spec(); }
 
     @FunctionalInterface
     public interface Handler { JsonNode run(Context context, JsonNode arguments) throws Exception; }
+
+    /**
+     * A handler that also receives the invocation's {@link io.agenticbox.tool.ToolCallDetails}
+     * (tool call item, resume state, abort signal, parent run config). Pass a 3-argument lambda to
+     * a {@link Tool} constructor to opt in; ordinary 2-argument handlers keep working.
+     */
+    @FunctionalInterface
+    public interface DetailedHandler extends Handler {
+        JsonNode runWithDetails(Context context, JsonNode arguments,
+                                io.agenticbox.tool.ToolCallDetails details) throws Exception;
+
+        @Override
+        default JsonNode run(Context context, JsonNode arguments) throws Exception {
+            return runWithDetails(context, arguments, io.agenticbox.tool.ToolCallDetails.NONE);
+        }
+    }
     @FunctionalInterface
     public interface ApprovalPolicy { boolean required(Context context, JsonNode arguments) throws Exception; }
     @FunctionalInterface
@@ -238,9 +280,18 @@ public final class Agent {
             Schemas.compile(outputSchema);
         }
         public Tool(Model.ToolSpec spec, Handler handler) { this(spec, handler, null, null, null, null, null); }
+        /** Overload accepting a details-aware handler without ambiguity for 2-argument lambdas. */
+        public Tool(Model.ToolSpec spec, DetailedHandler handler) {
+            this(spec, (Handler) handler, null, null, null, null, null);
+        }
         public Tool(Model.ToolSpec spec, Handler handler, ApprovalPolicy approval,
                     Guardrail inputGuard, Guardrail outputGuard, JsonNode outputSchema) {
             this(spec, handler, approval, inputGuard, outputGuard, outputSchema, null);
+        }
+        /** Details-aware variant of the six-argument constructor. */
+        public Tool(Model.ToolSpec spec, DetailedHandler handler, ApprovalPolicy approval,
+                    Guardrail inputGuard, Guardrail outputGuard, JsonNode outputSchema) {
+            this(spec, (Handler) handler, approval, inputGuard, outputGuard, outputSchema, null);
         }
         @Override public JsonNode outputSchema() { return Model.copy(outputSchema); }
     }
@@ -297,10 +348,24 @@ public final class Agent {
         Object build(AgentToolInputData input) throws Exception;
     }
 
+    /** The tool call that invoked a nested agent-tool run, mirroring {@code AgentToolInvocation}. */
+    public record AgentToolInvocation(String toolName, String toolCallId, JsonNode toolArguments) {
+        public AgentToolInvocation {
+            toolArguments = Model.copy(toolArguments);
+        }
+        @Override public JsonNode toolArguments() { return Model.copy(toolArguments); }
+    }
+
     /** Completed nested-run information supplied to a custom output extractor. */
     public record AgentToolOutputData(String runId, Agent agent, JsonNode output,
-                                      List<Model.Item> newItems, Model.Usage usage) {
+                                      List<Model.Item> newItems, Model.Usage usage,
+                                      AgentToolInvocation agentToolInvocation) {
         public AgentToolOutputData { output = Model.copy(output); }
+        /** Pre-invocation shape without the nested tool-call metadata. */
+        public AgentToolOutputData(String runId, Agent agent, JsonNode output,
+                                   List<Model.Item> newItems, Model.Usage usage) {
+            this(runId, agent, output, newItems, usage, null);
+        }
         @Override public JsonNode output() { return Model.copy(output); }
     }
 
@@ -312,7 +377,20 @@ public final class Agent {
     public record AgentTool(Model.ToolSpec spec, String target, ApprovalPolicy approval,
                             EnabledPolicy enabled, AgentToolInputBuilder inputBuilder,
                             AgentToolOutputExtractor outputExtractor,
-                            boolean includeInputSchema) implements Action {
+                            boolean includeInputSchema,
+                            io.agenticbox.runner.AgentToolStream.Observers streamObservers,
+                            io.agenticbox.run.PartialRunConfig runConfig,
+                            io.agenticbox.run.AgentToolRunOptions runOptions,
+                            io.agenticbox.run.AgentToolResumeStateOptions resumeState)
+            implements Action {
+        /** Pre-run-config shape: no run-config, run-options or resume-state overrides. */
+        public AgentTool(Model.ToolSpec spec, String target, ApprovalPolicy approval,
+                         EnabledPolicy enabled, AgentToolInputBuilder inputBuilder,
+                         AgentToolOutputExtractor outputExtractor, boolean includeInputSchema,
+                         io.agenticbox.runner.AgentToolStream.Observers streamObservers) {
+            this(spec, target, approval, enabled, inputBuilder, outputExtractor, includeInputSchema,
+                    streamObservers, null, null, null);
+        }
         public AgentTool(Model.ToolSpec spec, String target, ApprovalPolicy approval) {
             this(spec, target, approval, null);
         }
@@ -320,10 +398,108 @@ public final class Agent {
                          EnabledPolicy enabled) {
             this(spec, target, approval, enabled, null, null, false);
         }
+        public AgentTool(Model.ToolSpec spec, String target, ApprovalPolicy approval,
+                         EnabledPolicy enabled, AgentToolInputBuilder inputBuilder,
+                         AgentToolOutputExtractor outputExtractor, boolean includeInputSchema) {
+            this(spec, target, approval, enabled, inputBuilder, outputExtractor, includeInputSchema,
+                    null);
+        }
         public AgentTool {
             Objects.requireNonNull(spec);
             Objects.requireNonNull(target);
             Schemas.compile(spec.inputSchema());
+            if (streamObservers == null) {
+                streamObservers = new io.agenticbox.runner.AgentToolStream.Observers(
+                        null, io.agenticbox.runner.AgentToolStream.DEFAULT_MAX_PENDING_EVENTS);
+            }
+            if (resumeState == null) {
+                resumeState = io.agenticbox.run.AgentToolResumeStateOptions.defaults();
+            }
+        }
+
+        /**
+         * Registers an observer for one event type of the nested run, or for every event with
+         * {@code "*"}, mirroring the reference's {@code AgentTool.on(name, handler)}. Handlers are
+         * scoped to this tool instance and registration has no removal counterpart.
+         */
+        public AgentTool on(String eventName, io.agenticbox.runner.AgentToolStream.Handler handler) {
+            streamObservers.on(eventName, handler);
+            return this;
+        }
+
+        /** Registers an observer for one {@link Runner.EventType} of the nested run. */
+        public AgentTool on(Runner.EventType eventName,
+                            io.agenticbox.runner.AgentToolStream.Handler handler) {
+            Objects.requireNonNull(eventName, "eventName");
+            return on(eventName.name(), handler);
+        }
+    }
+
+    /**
+     * A hosted tool action — computer use, shell or apply_patch — exposed to the model, mirroring
+     * the hosted-tool members of the TypeScript {@code Agent.tools} union.
+     *
+     * <p>The model-facing {@link Model.ToolSpec} is derived from the tool definition through
+     * {@link io.agenticbox.serialization.SerializedTool}: the serialized hosted definition travels
+     * in {@code providerData} and the allowed callers (where the tool declares them) are mirrored
+     * onto the spec. The runner dispatches {@code computer_call}/{@code shell_call}/
+     * {@code apply_patch_call} items back to the underlying {@code HostedTool} implementation.</p>
+     */
+    public record Hosted(io.agenticbox.tools.hosted.HostedTool tool, Model.ToolSpec spec)
+            implements Action {
+        public Hosted {
+            Objects.requireNonNull(tool, "tool");
+            if (spec == null) spec = deriveSpec(tool);
+        }
+
+        /** Wraps a hosted tool definition as an agent action. */
+        public static Hosted of(io.agenticbox.tools.hosted.HostedTool tool) {
+            return new Hosted(tool, null);
+        }
+
+        /**
+         * The model-facing spec for a computer tool with the resolved computer's display metadata
+         * ({@code environment} and {@code dimensions}), mirroring the reference resolving the
+         * computer before serializing the tool. Non-computer tools return {@link #spec()}.
+         */
+        public Model.ToolSpec specWithComputer(io.agenticbox.tools.hosted.Computer computer) {
+            if (!(tool instanceof io.agenticbox.tools.hosted.ComputerTool computerTool)
+                    || computer == null) {
+                return spec;
+            }
+            return buildSpec(tool,
+                    io.agenticbox.serialization.SerializedTool.Computer.of(computerTool, computer));
+        }
+
+        /** Builds the model-facing spec from a serialized hosted definition. */
+        public static Model.ToolSpec buildSpec(io.agenticbox.tools.hosted.HostedTool tool,
+                                               io.agenticbox.serialization.SerializedTool serialized) {
+            var definition = serialized.toJson();
+            var callers = new java.util.ArrayList<Model.ToolAllowedCaller>();
+            var callerNode = definition.get("allowedCallers");
+            if (callerNode != null && callerNode.isArray()) {
+                for (var caller : callerNode) {
+                    callers.add(Model.ToolAllowedCaller.fromWire(caller.asText()));
+                }
+            }
+            var builder = Model.ToolSpec.builder(tool.name(), "", objectSchema())
+                    .strict(false)
+                    .providerData(definition);
+            if (!callers.isEmpty()) builder.allowedCallers(callers);
+            return builder.build();
+        }
+
+        private static Model.ToolSpec deriveSpec(io.agenticbox.tools.hosted.HostedTool tool) {
+            io.agenticbox.serialization.SerializedTool serialized;
+            if (tool instanceof io.agenticbox.tools.hosted.ComputerTool computer) {
+                serialized = io.agenticbox.serialization.SerializedTool.Computer.of(computer);
+            } else if (tool instanceof io.agenticbox.tools.hosted.ShellTool shell) {
+                serialized = io.agenticbox.serialization.SerializedTool.Shell.of(shell);
+            } else {
+                serialized = io.agenticbox.serialization.SerializedTool.ApplyPatch.of(
+                        (io.agenticbox.tools.hosted.ApplyPatchTool) tool);
+            }
+            return buildSpec(tool, serialized);
         }
     }
 
@@ -332,8 +508,40 @@ public final class Agent {
                                 ApprovalPolicy approval, EnabledPolicy enabled,
                                 AgentToolInputBuilder inputBuilder,
                                 AgentToolOutputExtractor outputExtractor,
-                                boolean includeInputSchema) {
-        public AsToolOptions { parameters = Model.copy(parameters); }
+                                boolean includeInputSchema,
+                                io.agenticbox.runner.AgentToolStream.Handler onStream,
+                                Integer onStreamMaxPendingEvents,
+                                io.agenticbox.run.PartialRunConfig runConfig,
+                                io.agenticbox.run.AgentToolRunOptions runOptions,
+                                io.agenticbox.run.AgentToolResumeStateOptions resumeState) {
+        public AsToolOptions {
+            parameters = Model.copy(parameters);
+        }
+        /** Pre-run-config shape: no run config, run options or resume-state options. */
+        public AsToolOptions(String toolName, String toolDescription, JsonNode parameters,
+                             ApprovalPolicy approval, EnabledPolicy enabled,
+                             AgentToolInputBuilder inputBuilder,
+                             AgentToolOutputExtractor outputExtractor,
+                             boolean includeInputSchema,
+                             io.agenticbox.runner.AgentToolStream.Handler onStream,
+                             Integer onStreamMaxPendingEvents) {
+            this(toolName, toolDescription, parameters, approval, enabled, inputBuilder,
+                    outputExtractor, includeInputSchema, onStream, onStreamMaxPendingEvents,
+                    null, null, null);
+        }
+        /**
+         * The pre-streaming option shape: no {@code onStream} observer and the default backlog
+         * budget, so existing callers keep their behavior.
+         */
+        public AsToolOptions(String toolName, String toolDescription, JsonNode parameters,
+                             ApprovalPolicy approval, EnabledPolicy enabled,
+                             AgentToolInputBuilder inputBuilder,
+                             AgentToolOutputExtractor outputExtractor,
+                             boolean includeInputSchema) {
+            this(toolName, toolDescription, parameters, approval, enabled, inputBuilder,
+                    outputExtractor, includeInputSchema, null,
+                    io.agenticbox.runner.AgentToolStream.DEFAULT_MAX_PENDING_EVENTS);
+        }
         @Override public JsonNode parameters() { return Model.copy(parameters); }
         public static Builder builder() { return new Builder(); }
 
@@ -346,6 +554,12 @@ public final class Agent {
             private AgentToolInputBuilder inputBuilder;
             private AgentToolOutputExtractor outputExtractor;
             private boolean includeInputSchema;
+            private io.agenticbox.runner.AgentToolStream.Handler onStream;
+            private Integer onStreamMaxPendingEvents =
+                    io.agenticbox.runner.AgentToolStream.DEFAULT_MAX_PENDING_EVENTS;
+            private io.agenticbox.run.PartialRunConfig runConfig;
+            private io.agenticbox.run.AgentToolRunOptions runOptions;
+            private io.agenticbox.run.AgentToolResumeStateOptions resumeState;
 
             public Builder toolName(String value) { toolName = value; return this; }
             public Builder toolDescription(String value) { toolDescription = value; return this; }
@@ -366,9 +580,38 @@ public final class Agent {
                 return this;
             }
             public Builder includeInputSchema(boolean value) { includeInputSchema = value; return this; }
+            /** Legacy single-callback observer of the nested run's stream events. */
+            public Builder onStream(io.agenticbox.runner.AgentToolStream.Handler value) {
+                onStream = value;
+                return this;
+            }
+            /**
+             * Backlog budget for pending events; defaults to
+             * {@code AgentToolStream.DEFAULT_MAX_PENDING_EVENTS} and {@code null} means unlimited.
+             */
+            public Builder onStreamMaxPendingEvents(Integer value) {
+                onStreamMaxPendingEvents = value;
+                return this;
+            }
+            /** Run configuration overrides inherited for the nested agent run. */
+            public Builder runConfig(io.agenticbox.run.PartialRunConfig value) {
+                runConfig = value;
+                return this;
+            }
+            /** Per-invocation run options (context, turn budget, error handlers) for the nested run. */
+            public Builder runOptions(io.agenticbox.run.AgentToolRunOptions value) {
+                runOptions = value;
+                return this;
+            }
+            /** How restored nested state reconciles context (API parity; see the option type). */
+            public Builder resumeState(io.agenticbox.run.AgentToolResumeStateOptions value) {
+                resumeState = value;
+                return this;
+            }
             public AsToolOptions build() {
                 return new AsToolOptions(toolName, toolDescription, parameters, approval, enabled,
-                        inputBuilder, outputExtractor, includeInputSchema);
+                        inputBuilder, outputExtractor, includeInputSchema, onStream,
+                        onStreamMaxPendingEvents, runConfig, runOptions, resumeState);
             }
         }
     }
@@ -376,6 +619,11 @@ public final class Agent {
     /** Exposes this agent as a callable tool, mirroring {@code Agent.asTool}. */
     public AgentTool asTool(AsToolOptions options) {
         var configured = options == null ? AsToolOptions.builder().build() : options;
+        var maxPendingEvents = configured.onStreamMaxPendingEvents();
+        if (maxPendingEvents != null && maxPendingEvents <= 0) {
+            throw new io.agenticbox.error.UserError(
+                    "onStreamMaxPendingEvents must be a positive safe integer or null.");
+        }
         var toolName = configured.toolName() == null || configured.toolName().isBlank()
                 ? name : configured.toolName();
         var parameters = configured.parameters() == null
@@ -384,7 +632,10 @@ public final class Agent {
                 Objects.toString(configured.toolDescription(), ""), parameters);
         return new AgentTool(spec, name, configured.approval(), configured.enabled(),
                 configured.inputBuilder(), configured.outputExtractor(),
-                configured.includeInputSchema() && configured.parameters() != null);
+                configured.includeInputSchema() && configured.parameters() != null,
+                new io.agenticbox.runner.AgentToolStream.Observers(
+                        configured.onStream(), maxPendingEvents),
+                configured.runConfig(), configured.runOptions(), configured.resumeState());
     }
 
     public AgentTool asTool() { return asTool(null); }
@@ -417,6 +668,7 @@ public final class Agent {
     final McpConfig mcpConfig;
     /** Rewrites the prepared model input before every call; null when the agent does not filter. */
     final io.agenticbox.runner.CallModelInputFilter callModelInputFilter;
+    private final io.agenticbox.lifecycle.AgentHooks hooks = new io.agenticbox.lifecycle.AgentHooks();
     /**
      * Whether a hint-free tool choice is requested once this agent has used tools, so a provider
      * cannot keep reusing a stale {@code tool_choice} across turns. Defaults to true.
@@ -438,6 +690,27 @@ public final class Agent {
         resetToolChoice = b.resetToolChoice;
         Schemas.compile(outputSchema);
     }
+    /** The agent's lifecycle hook emitter, mirroring {@code Agent extends AgentHooks}. */
+    public io.agenticbox.lifecycle.AgentHooks hooks() { return hooks; }
+
+    /** Registers a lifecycle listener by event name; mirrors {@code agent.on(...)}. */
+    public Agent on(String eventName, java.util.function.Consumer<Object[]> listener) {
+        hooks.on(eventName, listener);
+        return this;
+    }
+
+    /** Registers a one-shot lifecycle listener by event name. */
+    public Agent once(String eventName, java.util.function.Consumer<Object[]> listener) {
+        hooks.once(eventName, listener);
+        return this;
+    }
+
+    /** Removes a lifecycle listener. */
+    public Agent off(String eventName, java.util.function.Consumer<Object[]> listener) {
+        hooks.off(eventName, listener);
+        return this;
+    }
+
     public String name() { return name; }
 
     /** The call-model input filter, or {@code null} when the prepared input is sent unchanged. */
@@ -554,6 +827,13 @@ public final class Agent {
             var key = value.spec().name();
             if (actions.putIfAbsent(key, value) != null) throw new IllegalArgumentException("Duplicate action: " + key);
             return this;
+        }
+        /**
+         * Registers a hosted tool (computer, shell, apply_patch) directly, mirroring the hosted
+         * members of the TypeScript {@code tools} array.
+         */
+        public Builder action(io.agenticbox.tools.hosted.HostedTool value) {
+            return action(Hosted.of(value));
         }
         public Builder mcpServer(MCPServer value) {
             mcpServers.add(Objects.requireNonNull(value));

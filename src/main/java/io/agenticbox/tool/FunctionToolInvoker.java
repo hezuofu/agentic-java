@@ -37,10 +37,14 @@ public final class FunctionToolInvoker {
         var input = invocation.input();
         context.cancellation().check();
         try {
+            var details = invocation.details();
             var output = Model.copy(ToolTimeouts.call(
                     tool.spec().name(),
                     tool.options().timeoutMs(),
-                    () -> tool.handler().run(context, input),
+                    () -> tool.handler() instanceof Agent.DetailedHandler detailed
+                            ? detailed.runWithDetails(context, input,
+                                    details == null ? ToolCallDetails.NONE : details)
+                            : tool.handler().run(context, input),
                     () -> context.cancellation().isCancelled()));
             context.cancellation().check();
             return output;

@@ -157,7 +157,14 @@ public final class AgentToolRunConfig {
             merged.traceIncludeSensitiveData(toolRunConfigOverride.traceIncludeSensitiveData());
         }
 
-        ModelSettings mergedModelSettings = mergeAgentToolModelSettings(inheritedRunConfig, toolRunConfigOverride);
+        ModelSettings mergedModelSettings;
+        if (inheritedRunConfig.modelSettings() == null) {
+            mergedModelSettings = toolRunConfigOverride.modelSettings();
+        } else if (toolRunConfigOverride.modelSettings() == null) {
+            mergedModelSettings = inheritedRunConfig.modelSettings();
+        } else {
+            mergedModelSettings = mergeAgentToolModelSettings(inheritedRunConfig, toolRunConfigOverride);
+        }
         if (mergedModelSettings != null) {
             merged.modelSettings(mergedModelSettings);
         }
@@ -293,3 +300,4 @@ public final class AgentToolRunConfig {
         return TracingConfig.merge(inherited, override);
     }
 }
+

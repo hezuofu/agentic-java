@@ -250,11 +250,12 @@ public final class MCPServers {
 
     private static RuntimeException timeoutError(String action, MCPServer server, Long timeoutMs) {
         return new MCPServerException("MCP server " + action + " timed out after " + timeoutMs
-                + "ms for '" + server.name() + "'");
+                + "ms for '" + McpLogging.getMcpServerExternalName(server.name()) + "'");
     }
 
     private static RuntimeException closedError(MCPServer server) {
-        return new MCPServerException("MCP server '" + server.name() + "' is closed.");
+        return new MCPServerException("MCP server '"
+                + McpLogging.getMcpServerExternalName(server.name()) + "' is closed.");
     }
 
     private static List<MCPServer> uniqueServers(List<MCPServer> servers) {

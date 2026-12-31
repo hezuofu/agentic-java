@@ -282,7 +282,10 @@ public class FilesystemCapability extends Capability {
         EditorInvocationContext invocation = new EditorInvocationContext(
                 new RunContext(context == null ? null : context.runId(),
                         context == null ? null : context.agent(),
-                        context == null ? null : context.callId()));
+                        context == null ? null : context.callId(),
+                        context == null ? null : context.context(),
+                        context == null ? null : context.usage(),
+                        null));
         List<String> outputs = new ArrayList<>();
         for (ApplyPatchOperation operation : operations) {
             String output = applyPatchOperation(editor, operation, invocation);
@@ -387,3 +390,5 @@ public class FilesystemCapability extends Capability {
         return SandboxSpans.withSandboxSpan(name, data, ignored -> fn.get());
     }
 }
+
+

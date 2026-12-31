@@ -201,7 +201,7 @@ class FilterApplicationTest {
     }
 
     @Test
-    void theFilterSeesTheRunIdentityAsItsContext() {
+    void theFilterSeesTheCallerContextValue() {
         var contexts = new ArrayList<Object>();
         var agent = Agent.builder("writer")
                 .callModelInputFilter(CallModelInputFilter.of(args -> {
@@ -212,9 +212,10 @@ class FilterApplicationTest {
                 .build();
 
         new Runner(List.of(agent)).run("writer", "hello");
+        new Runner(List.of(agent)).run("writer", List.of(Model.Item.user("hello")),
+                Runner.Options.defaults().context("tenant-ctx"));
 
-        var context = assertInstanceOf(Agent.Context.class, contexts.get(0));
-        assertEquals("writer", context.agent());
-        assertNull(context.callId());
+        assertNull(contexts.get(0));
+        assertEquals("tenant-ctx", contexts.get(1));
     }
 }

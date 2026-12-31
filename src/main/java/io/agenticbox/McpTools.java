@@ -265,7 +265,7 @@ public final class McpTools {
             throw failure;
         } catch (Exception failure) {
             throw new MCPServerException(
-                    "MCP tool cache-key generator failed for server '" + server.name() + "'", failure);
+                    "MCP tool cache-key generator failed for server '" + io.agenticbox.mcp.McpLogging.getMcpServerExternalName(server.name()) + "'", failure);
         }
         if (cacheKey == null || cacheKey.isEmpty()) {
             throw new UserError("MCP tool cache key must be a non-empty string");
@@ -290,7 +290,8 @@ public final class McpTools {
             } catch (RuntimeException failure) {
                 throw failure;
             } catch (Exception failure) {
-                throw new MCPServerException("MCP tool filter failed for server '" + server.name()
+                throw new MCPServerException("MCP tool filter failed for server '"
+                        + io.agenticbox.mcp.McpLogging.getMcpServerExternalName(server.name())
                         + "', tool '" + tool.name() + "'", failure);
             }
         }

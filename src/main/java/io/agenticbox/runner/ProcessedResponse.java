@@ -87,25 +87,38 @@ public record ProcessedResponse(
         }
     }
 
-    /** One resolved computer action. Mirrors {@code ToolRunComputer}. */
-    public record ComputerRun(ComputerAction action, ComputerTool computer) {
+    /** One resolved computer action. Mirrors {@code ToolRunComputer}; {@code toolCall} is the source item. */
+    public record ComputerRun(ComputerAction action, ComputerTool computer, ModelItem toolCall) {
         public ComputerRun {
             Objects.requireNonNull(action, "action");
         }
-    }
 
-    /** One resolved shell action. Mirrors {@code ToolRunShell}. */
-    public record ShellRun(ShellAction action, ShellTool shell) {
-        public ShellRun {
-            Objects.requireNonNull(action, "action");
+        public ComputerRun(ComputerAction action, ComputerTool computer) {
+            this(action, computer, null);
         }
     }
 
-    /** One resolved apply-patch action. Mirrors {@code ToolRunApplyPatch}. */
+    /** One resolved shell action. Mirrors {@code ToolRunShell}; {@code toolCall} is the source item. */
+    public record ShellRun(ShellAction action, ShellTool shell, ModelItem toolCall) {
+        public ShellRun {
+            Objects.requireNonNull(action, "action");
+        }
+
+        public ShellRun(ShellAction action, ShellTool shell) {
+            this(action, shell, null);
+        }
+    }
+
+    /** One resolved apply-patch action. Mirrors {@code ToolRunApplyPatch}; {@code toolCall} is the source item. */
     public record ApplyPatchRun(io.agenticbox.tools.hosted.ApplyPatchOperation operation,
-                                ApplyPatchTool applyPatch) {
+                                ApplyPatchTool applyPatch, ModelItem toolCall) {
         public ApplyPatchRun {
             Objects.requireNonNull(operation, "operation");
+        }
+
+        public ApplyPatchRun(io.agenticbox.tools.hosted.ApplyPatchOperation operation,
+                             ApplyPatchTool applyPatch) {
+            this(operation, applyPatch, null);
         }
     }
 

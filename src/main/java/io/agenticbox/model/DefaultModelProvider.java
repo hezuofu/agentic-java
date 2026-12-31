@@ -52,3 +52,4 @@ public final class DefaultModelProvider {
         provider = null;
     }
 }
+

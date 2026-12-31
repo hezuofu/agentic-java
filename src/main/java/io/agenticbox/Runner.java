@@ -2,6 +2,7 @@ package io.agenticbox;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.agenticbox.error.UserError;
+import io.agenticbox.runner.AgentToolStream;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -55,7 +56,19 @@ public final class Runner {
                           io.agenticbox.runner.ToolNotFoundBehavior toolNotFoundBehavior,
                           io.agenticbox.runner.ToolNameCollisionPolicy toolNameCollisionPolicy,
                           io.agenticbox.runner.AgentInputItems.ReasoningItemIdPolicy reasoningItemIdPolicy,
-                          io.agenticbox.runner.RunErrorHandlers errorHandlers) {
+                          io.agenticbox.runner.RunErrorHandlers errorHandlers,
+                          /** Caller-supplied run context handed to filters and formatters. */
+                          Object context,
+                          /** Per-run override of the runner's handoff input guardrail switch; null inherits. */
+                          Boolean runHandoffInputGuardrails,
+                          io.agenticbox.runner.CallModelInputFilter callModelInputFilter,
+                          io.agenticbox.runner.ToolErrorFormatter toolErrorFormatter,
+                          /** A message string or a blocked-message formatter; null inherits the config default. */
+                          Object outputGuardrailBlockedMessage,
+                          /** Per-run tracing override; null inherits the runner's tracing configuration. */
+                          TracingConfig tracing,
+                          /** Per-run sandbox runtime configuration; null inherits the config default. */
+                          io.agenticbox.sandbox.client.SandboxRunConfig sandbox) {
         public Options(int maxTurns, Session session, Cancellation cancellation, Consumer<Event> stream) {
             this(maxTurns, session, cancellation, stream, null, null, null);
         }
@@ -68,23 +81,40 @@ public final class Runner {
                        SessionInputCallback sessionInput, String previousResponseId,
                        String conversationId) {
             this(maxTurns, session, cancellation, stream, sessionInput, previousResponseId,
-                    conversationId, null, null, null, null, null);
+                    conversationId, null, null, null, null, null, null, null, null, null, null, null, null);
+        }
+        /** The twelve-option shape callers used before the remaining per-run options were modeled. */
+        public Options(int maxTurns, Session session, Cancellation cancellation, Consumer<Event> stream,
+                       SessionInputCallback sessionInput, String previousResponseId, String conversationId,
+                       io.agenticbox.runner.ToolExecutionConfig toolExecution,
+                       io.agenticbox.runner.ToolNotFoundBehavior toolNotFoundBehavior,
+                       io.agenticbox.runner.ToolNameCollisionPolicy toolNameCollisionPolicy,
+                       io.agenticbox.runner.AgentInputItems.ReasoningItemIdPolicy reasoningItemIdPolicy,
+                       io.agenticbox.runner.RunErrorHandlers errorHandlers) {
+            this(maxTurns, session, cancellation, stream, sessionInput, previousResponseId, conversationId,
+                    toolExecution, toolNotFoundBehavior, toolNameCollisionPolicy, reasoningItemIdPolicy,
+                    errorHandlers, null, null, null, null, null, null, null);
         }
         /** Same options with the per-run tool execution overrides replaced. */
         public Options toolExecution(io.agenticbox.runner.ToolExecutionConfig value) {
             return new Options(maxTurns, session, cancellation, stream, sessionInput, previousResponseId,
                     conversationId, value, toolNotFoundBehavior, toolNameCollisionPolicy,
-                    reasoningItemIdPolicy, errorHandlers);
+                    reasoningItemIdPolicy, errorHandlers, context, runHandoffInputGuardrails,
+                    callModelInputFilter, toolErrorFormatter, outputGuardrailBlockedMessage, tracing,
+                    sandbox);
         }
         public Options toolNotFoundBehavior(io.agenticbox.runner.ToolNotFoundBehavior value) {
             return new Options(maxTurns, session, cancellation, stream, sessionInput, previousResponseId,
                     conversationId, toolExecution, value, toolNameCollisionPolicy,
-                    reasoningItemIdPolicy, errorHandlers);
+                    reasoningItemIdPolicy, errorHandlers, context, runHandoffInputGuardrails,
+                    callModelInputFilter, toolErrorFormatter, outputGuardrailBlockedMessage, tracing,
+                    sandbox);
         }
         public Options toolNameCollisionPolicy(io.agenticbox.runner.ToolNameCollisionPolicy value) {
             return new Options(maxTurns, session, cancellation, stream, sessionInput, previousResponseId,
                     conversationId, toolExecution, toolNotFoundBehavior, value, reasoningItemIdPolicy,
-                    errorHandlers);
+                    errorHandlers, context, runHandoffInputGuardrails, callModelInputFilter,
+                    toolErrorFormatter, outputGuardrailBlockedMessage, tracing, sandbox);
         }
         /**
          * Whether generated reasoning items keep their ids when they become model input. Mirrors
@@ -94,7 +124,8 @@ public final class Runner {
                 io.agenticbox.runner.AgentInputItems.ReasoningItemIdPolicy value) {
             return new Options(maxTurns, session, cancellation, stream, sessionInput, previousResponseId,
                     conversationId, toolExecution, toolNotFoundBehavior, toolNameCollisionPolicy, value,
-                    errorHandlers);
+                    errorHandlers, context, runHandoffInputGuardrails, callModelInputFilter,
+                    toolErrorFormatter, outputGuardrailBlockedMessage, tracing, sandbox);
         }
         /**
          * Per-run error handlers, consulted when the run fails in a recoverable way. Mirrors
@@ -103,7 +134,69 @@ public final class Runner {
         public Options errorHandlers(io.agenticbox.runner.RunErrorHandlers value) {
             return new Options(maxTurns, session, cancellation, stream, sessionInput, previousResponseId,
                     conversationId, toolExecution, toolNotFoundBehavior, toolNameCollisionPolicy,
-                    reasoningItemIdPolicy, value);
+                    reasoningItemIdPolicy, value, context, runHandoffInputGuardrails,
+                    callModelInputFilter, toolErrorFormatter, outputGuardrailBlockedMessage, tracing,
+                    sandbox);
+        }
+        /** The caller-supplied run context, as {@code RunOptions.context}. */
+        public Options context(Object value) {
+            return new Options(maxTurns, session, cancellation, stream, sessionInput, previousResponseId,
+                    conversationId, toolExecution, toolNotFoundBehavior, toolNameCollisionPolicy,
+                    reasoningItemIdPolicy, errorHandlers, value, runHandoffInputGuardrails,
+                    callModelInputFilter, toolErrorFormatter, outputGuardrailBlockedMessage, tracing,
+                    sandbox);
+        }
+        /** Overrides the runner's handoff input guardrail switch for this run. */
+        public Options runHandoffInputGuardrails(Boolean value) {
+            return new Options(maxTurns, session, cancellation, stream, sessionInput, previousResponseId,
+                    conversationId, toolExecution, toolNotFoundBehavior, toolNameCollisionPolicy,
+                    reasoningItemIdPolicy, errorHandlers, context, value, callModelInputFilter,
+                    toolErrorFormatter, outputGuardrailBlockedMessage, tracing, sandbox);
+        }
+        /** Overrides the runner-level call-model input filter for this run. */
+        public Options callModelInputFilter(io.agenticbox.runner.CallModelInputFilter value) {
+            return new Options(maxTurns, session, cancellation, stream, sessionInput, previousResponseId,
+                    conversationId, toolExecution, toolNotFoundBehavior, toolNameCollisionPolicy,
+                    reasoningItemIdPolicy, errorHandlers, context, runHandoffInputGuardrails, value,
+                    toolErrorFormatter, outputGuardrailBlockedMessage, tracing, sandbox);
+        }
+        /** Overrides the runner-level tool error formatter for this run. */
+        public Options toolErrorFormatter(io.agenticbox.runner.ToolErrorFormatter value) {
+            return new Options(maxTurns, session, cancellation, stream, sessionInput, previousResponseId,
+                    conversationId, toolExecution, toolNotFoundBehavior, toolNameCollisionPolicy,
+                    reasoningItemIdPolicy, errorHandlers, context, runHandoffInputGuardrails,
+                    callModelInputFilter, value, outputGuardrailBlockedMessage, tracing, sandbox);
+        }
+        /** Overrides the blocked-output message: a plain string or a formatter. */
+        public Options outputGuardrailBlockedMessage(Object value) {
+            return new Options(maxTurns, session, cancellation, stream, sessionInput, previousResponseId,
+                    conversationId, toolExecution, toolNotFoundBehavior, toolNameCollisionPolicy,
+                    reasoningItemIdPolicy, errorHandlers, context, runHandoffInputGuardrails,
+                    callModelInputFilter, toolErrorFormatter, value, tracing, sandbox);
+        }
+        /** Overrides the runner-level tracing configuration for this run. */
+        public Options tracing(TracingConfig value) {
+            return new Options(maxTurns, session, cancellation, stream, sessionInput, previousResponseId,
+                    conversationId, toolExecution, toolNotFoundBehavior, toolNameCollisionPolicy,
+                    reasoningItemIdPolicy, errorHandlers, context, runHandoffInputGuardrails,
+                    callModelInputFilter, toolErrorFormatter, outputGuardrailBlockedMessage, value,
+                    sandbox);
+        }
+        /** Overrides the runner-level sandbox configuration for this run. */
+        public Options sandbox(io.agenticbox.sandbox.client.SandboxRunConfig value) {
+            return new Options(maxTurns, session, cancellation, stream, sessionInput, previousResponseId,
+                    conversationId, toolExecution, toolNotFoundBehavior, toolNameCollisionPolicy,
+                    reasoningItemIdPolicy, errorHandlers, context, runHandoffInputGuardrails,
+                    callModelInputFilter, toolErrorFormatter, outputGuardrailBlockedMessage, tracing,
+                    value);
+        }
+        /** The same options with only the event stream replaced, keeping every other field. */
+        public Options withStream(Consumer<Event> value) {
+            return new Options(maxTurns, session, cancellation, value, sessionInput, previousResponseId,
+                    conversationId, toolExecution, toolNotFoundBehavior, toolNameCollisionPolicy,
+                    reasoningItemIdPolicy, errorHandlers, context, runHandoffInputGuardrails,
+                    callModelInputFilter, toolErrorFormatter, outputGuardrailBlockedMessage, tracing,
+                    sandbox);
         }
         public Options {
             if (maxTurns < 1) throw new IllegalArgumentException("maxTurns must be positive");
@@ -150,7 +243,9 @@ public final class Runner {
                             /** The items the caller supplied, mirroring {@code RunResult.input}. */
                             List<Model.Item> input,
                             /** Every model response of the run, mirroring {@code RunResult.rawResponses}. */
-                            List<Model.Response> rawResponses)
+                            List<Model.Response> rawResponses,
+                            /** Sandbox runtime state captured before cleanup, or null when no sandbox ran. */
+                            io.agenticbox.sandbox.runtime.SerializedSandboxState sandboxState)
             implements Result {
         /**
          * The model data this run produced, shaped for reuse as input: output-only metadata is
@@ -202,14 +297,30 @@ public final class Runner {
         public Completed(String runId, String lastAgent, JsonNode finalOutput, List<Model.Item> newItems,
                          Model.Usage usage) {
             this(runId, lastAgent, finalOutput, newItems, usage, List.of(), List.of(), List.of(),
-                    List.of(), null, List.of(), List.of());
+                    List.of(), null, List.of(), List.of(), (io.agenticbox.sandbox.runtime.SerializedSandboxState) null);
         }
         public Completed(String runId, String lastAgent, JsonNode finalOutput, List<Model.Item> newItems,
                          Model.Usage usage,
                          List<io.agenticbox.tool.ToolGuardrails.InputResult> toolInputGuardrailResults,
                          List<io.agenticbox.tool.ToolGuardrails.OutputResult> toolOutputGuardrailResults) {
             this(runId, lastAgent, finalOutput, newItems, usage, toolInputGuardrailResults,
-                    toolOutputGuardrailResults, List.of(), List.of(), null, List.of(), List.of());
+                    toolOutputGuardrailResults, List.of(), List.of(), null, List.of(), List.of(),
+                    (io.agenticbox.sandbox.runtime.SerializedSandboxState) null);
+        }
+        /** The pre-sandbox 12-argument shape, kept for callers that never touch a sandbox. */
+        public Completed(String runId, String lastAgent, JsonNode finalOutput, List<Model.Item> newItems,
+                         Model.Usage usage,
+                         List<io.agenticbox.tool.ToolGuardrails.InputResult> toolInputGuardrailResults,
+                         List<io.agenticbox.tool.ToolGuardrails.OutputResult> toolOutputGuardrailResults,
+                         List<io.agenticbox.guardrail.Guardrails.InputResult> inputGuardrailResults,
+                         List<io.agenticbox.guardrail.Guardrails.OutputResult> outputGuardrailResults,
+                         io.agenticbox.runner.AgentInputItems.ReasoningItemIdPolicy reasoningItemIdPolicy,
+                         List<Model.Item> input,
+                         List<Model.Response> rawResponses) {
+            this(runId, lastAgent, finalOutput, newItems, usage, toolInputGuardrailResults,
+                    toolOutputGuardrailResults, inputGuardrailResults, outputGuardrailResults,
+                    reasoningItemIdPolicy, input, rawResponses,
+                    (io.agenticbox.sandbox.runtime.SerializedSandboxState) null);
         }
         public Completed {
             finalOutput = Model.copy(finalOutput);
@@ -307,10 +418,46 @@ public final class Runner {
     private final io.agenticbox.runner.AgentInputItems.ReasoningItemIdPolicy reasoningItemIdPolicy;
     /** The runner-wide default error handlers, overridable per run through {@code Options}. */
     private final io.agenticbox.runner.RunErrorHandlers errorHandlers;
+    /** Global handoff input filter, overridable per run through {@code Options}. */
+    private final Agent.HistoryFilter handoffInputFilter;
+    /** Default session input callback for runs that do not supply one. */
+    private final SessionInputCallback sessionInputCallback;
+    /** Default call-model input filter for agents and runs that do not supply one. */
+    private final io.agenticbox.runner.CallModelInputFilter callModelInputFilter;
+    /** Default formatter for rejected and not-found tool calls. */
+    private final io.agenticbox.runner.ToolErrorFormatter toolErrorFormatter;
+    /** Default blocked-output message (string or formatter) for withheld terminal output. */
+    private final Object outputGuardrailBlockedMessage;
+    /** Default sandbox configuration for runs that reach a sandbox agent. */
+    private final io.agenticbox.sandbox.client.SandboxRunConfig sandbox;
+    /** Sandbox agents registered for this runner, keyed by agent name. */
+    private java.util.Map<String, io.agenticbox.sandbox.SandboxAgent> sandboxAgents = Map.of();
     private final List<io.agenticbox.guardrail.Guardrails.InputDefinition> runnerInputGuardrails;
     private final List<io.agenticbox.guardrail.Guardrails.OutputDefinition> runnerOutputGuardrails;
     private final Map<String, State> checkpoints = new ConcurrentHashMap<>();
     private final DurableApprovals durable;
+    private final io.agenticbox.lifecycle.RunHooks hooks = new io.agenticbox.lifecycle.RunHooks();
+
+    /** The runner's lifecycle hook emitter, mirroring {@code Runner extends RunHooks}. */
+    public io.agenticbox.lifecycle.RunHooks hooks() { return hooks; }
+
+    /** Registers a lifecycle listener by event name; mirrors {@code runner.on(...)}. */
+    public Runner on(String eventName, java.util.function.Consumer<Object[]> listener) {
+        hooks.on(eventName, listener);
+        return this;
+    }
+
+    /** Registers a one-shot lifecycle listener by event name. */
+    public Runner once(String eventName, java.util.function.Consumer<Object[]> listener) {
+        hooks.once(eventName, listener);
+        return this;
+    }
+
+    /** Removes a lifecycle listener. */
+    public Runner off(String eventName, java.util.function.Consumer<Object[]> listener) {
+        hooks.off(eventName, listener);
+        return this;
+    }
 
     public record DurableApprovals(String configurationId, CheckpointStore store) {
         public DurableApprovals {
@@ -398,6 +545,33 @@ public final class Runner {
                   io.agenticbox.runner.ToolNameCollisionPolicy toolNameCollisionPolicy,
                   io.agenticbox.runner.AgentInputItems.ReasoningItemIdPolicy reasoningItemIdPolicy,
                   io.agenticbox.runner.RunErrorHandlers errorHandlers) {
+        this(agents, provider, defaultModel, retry, trace, durable, inputGuardrails,
+                outputGuardrails, tracing, modelSettings, runHandoffInputGuardrails, toolExecution,
+                toolNotFoundBehavior, toolNameCollisionPolicy, reasoningItemIdPolicy, errorHandlers,
+                null, null, null, null, null, null);
+    }
+
+    /**
+     * The full constructor, including the handoff filter, session input callback, model input
+     * filter, tool error formatter, blocked-output message and sandbox configuration that
+     * {@link Config} carries.
+     */
+    public Runner(List<Agent> agents, Model.Provider provider, String defaultModel, Retry retry,
+                  Consumer<Event> trace, DurableApprovals durable,
+                  List<io.agenticbox.guardrail.Guardrails.InputDefinition> inputGuardrails,
+                  List<io.agenticbox.guardrail.Guardrails.OutputDefinition> outputGuardrails,
+                  TracingConfig tracing, JsonNode modelSettings, boolean runHandoffInputGuardrails,
+                  io.agenticbox.runner.ToolExecutionConfig toolExecution,
+                  io.agenticbox.runner.ToolNotFoundBehavior toolNotFoundBehavior,
+                  io.agenticbox.runner.ToolNameCollisionPolicy toolNameCollisionPolicy,
+                  io.agenticbox.runner.AgentInputItems.ReasoningItemIdPolicy reasoningItemIdPolicy,
+                  io.agenticbox.runner.RunErrorHandlers errorHandlers,
+                  Agent.HistoryFilter handoffInputFilter,
+                  SessionInputCallback sessionInputCallback,
+                  io.agenticbox.runner.CallModelInputFilter callModelInputFilter,
+                  io.agenticbox.runner.ToolErrorFormatter toolErrorFormatter,
+                  Object outputGuardrailBlockedMessage,
+                  io.agenticbox.sandbox.client.SandboxRunConfig sandbox) {
         var registry = new java.util.HashMap<String, Agent>();
         for (Agent agent : agents) {
             if (registry.putIfAbsent(agent.name(), agent) != null) throw new IllegalArgumentException("Duplicate agent name");
@@ -415,6 +589,12 @@ public final class Runner {
                 ? io.agenticbox.runner.ToolNameCollisionPolicy.DEFAULT : toolNameCollisionPolicy;
         this.reasoningItemIdPolicy = reasoningItemIdPolicy;
         this.errorHandlers = errorHandlers;
+        this.handoffInputFilter = handoffInputFilter;
+        this.sessionInputCallback = sessionInputCallback;
+        this.callModelInputFilter = callModelInputFilter;
+        this.toolErrorFormatter = toolErrorFormatter;
+        this.outputGuardrailBlockedMessage = outputGuardrailBlockedMessage;
+        this.sandbox = sandbox;
         this.runnerInputGuardrails = inputGuardrails == null ? List.of() : List.copyOf(inputGuardrails);
         this.runnerOutputGuardrails = outputGuardrails == null ? List.of() : List.copyOf(outputGuardrails);
         for (Agent agent : agents) for (var action : agent.actions.values()) {
@@ -472,7 +652,19 @@ public final class Runner {
                          /** Default reasoning-id policy for every run of this runner. */
                          io.agenticbox.runner.AgentInputItems.ReasoningItemIdPolicy reasoningItemIdPolicy,
                          /** Default error handlers for every run of this runner. */
-                         io.agenticbox.runner.RunErrorHandlers errorHandlers) {
+                         io.agenticbox.runner.RunErrorHandlers errorHandlers,
+                         /** Global handoff input filter applied when a handoff defines none. */
+                         Agent.HistoryFilter handoffInputFilter,
+                         /** Session input callback when a run does not supply its own. */
+                         SessionInputCallback sessionInputCallback,
+                         /** Call-model input filter when neither the agent nor the run supplies one. */
+                         io.agenticbox.runner.CallModelInputFilter callModelInputFilter,
+                         /** Formatter for rejected and not-found tool calls. */
+                         io.agenticbox.runner.ToolErrorFormatter toolErrorFormatter,
+                         /** Message string or blocked-message formatter for withheld terminal output. */
+                         Object outputGuardrailBlockedMessage,
+                         /** Sandbox runtime configuration used when a run reaches a sandbox agent. */
+                         io.agenticbox.sandbox.client.SandboxRunConfig sandbox) {
         public Config {
             toolExecution = toolExecution == null
                     ? io.agenticbox.runner.ToolExecutionConfig.DEFAULT : toolExecution;
@@ -505,6 +697,12 @@ public final class Runner {
             private io.agenticbox.runner.RunErrorHandlers errorHandlers;
             private io.agenticbox.runner.ToolNameCollisionPolicy toolNameCollisionPolicy =
                     io.agenticbox.runner.ToolNameCollisionPolicy.DEFAULT;
+            private Agent.HistoryFilter handoffInputFilter;
+            private SessionInputCallback sessionInputCallback;
+            private io.agenticbox.runner.CallModelInputFilter callModelInputFilter;
+            private io.agenticbox.runner.ToolErrorFormatter toolErrorFormatter;
+            private Object outputGuardrailBlockedMessage;
+            private io.agenticbox.sandbox.client.SandboxRunConfig sandbox;
 
             public Builder provider(Model.Provider value) { provider = value; return this; }
             public Builder defaultModel(String value) { defaultModel = value; return this; }
@@ -561,13 +759,45 @@ public final class Runner {
                 errorHandlers = value;
                 return this;
             }
+            /** Global handoff input filter; a handoff's own filter takes precedence. */
+            public Builder handoffInputFilter(Agent.HistoryFilter value) {
+                handoffInputFilter = value;
+                return this;
+            }
+            /** Session input callback applied when a run does not supply its own. */
+            public Builder sessionInputCallback(SessionInputCallback value) {
+                sessionInputCallback = value;
+                return this;
+            }
+            /** Call-model input filter applied when neither the agent nor the run supplies one. */
+            public Builder callModelInputFilter(io.agenticbox.runner.CallModelInputFilter value) {
+                callModelInputFilter = value;
+                return this;
+            }
+            /** Formatter for rejected and not-found tool calls. */
+            public Builder toolErrorFormatter(io.agenticbox.runner.ToolErrorFormatter value) {
+                toolErrorFormatter = value;
+                return this;
+            }
+            /** Message string or formatter shown when a guardrail withholds terminal tool output. */
+            public Builder outputGuardrailBlockedMessage(Object value) {
+                outputGuardrailBlockedMessage = value;
+                return this;
+            }
+            /** Sandbox runtime configuration used when a run reaches a sandbox agent. */
+            public Builder sandbox(io.agenticbox.sandbox.client.SandboxRunConfig value) {
+                sandbox = value;
+                return this;
+            }
             public Config build() {
                 return new Config(provider, defaultModel, retry, trace, durable,
                         List.copyOf(inputGuardrails), List.copyOf(outputGuardrails),
                         tracing == null ? TracingConfig.defaults() : tracing,
                         Model.copy(modelSettings), runHandoffInputGuardrails, toolExecution,
                         toolNotFoundBehavior, toolNameCollisionPolicy, reasoningItemIdPolicy,
-                        errorHandlers);
+                        errorHandlers, handoffInputFilter, sessionInputCallback,
+                        callModelInputFilter, toolErrorFormatter, outputGuardrailBlockedMessage,
+                        sandbox);
             }
         }
     }
@@ -577,7 +807,40 @@ public final class Runner {
                 config.durable(), config.inputGuardrails(), config.outputGuardrails(), config.tracing(),
                 config.modelSettings(), config.runHandoffInputGuardrails(), config.toolExecution(),
                 config.toolNotFoundBehavior(), config.toolNameCollisionPolicy(),
-                config.reasoningItemIdPolicy(), config.errorHandlers());
+                config.reasoningItemIdPolicy(), config.errorHandlers(), config.handoffInputFilter(),
+                config.sessionInputCallback(), config.callModelInputFilter(),
+                config.toolErrorFormatter(), config.outputGuardrailBlockedMessage(), config.sandbox());
+    }
+
+    /**
+     * Creates a runner whose agents are sandbox agents. Each {@link io.agenticbox.sandbox.SandboxAgent}
+     * wraps its own {@link Agent}; the wrapped agents are registered under their names and the sandbox
+     * agents are remembered so a run reaching one prepares its session through
+     * {@link io.agenticbox.sandbox.runtime.SandboxRuntimeManager}.
+     */
+    public Runner(Config config, io.agenticbox.sandbox.SandboxAgent... sandboxAgents) {
+        this(agentsOfSandboxAgents(sandboxAgents), config);
+        var registered = new java.util.HashMap<String, io.agenticbox.sandbox.SandboxAgent>();
+        if (sandboxAgents != null) {
+            for (var sandboxAgent : sandboxAgents) {
+                if (sandboxAgent == null) continue;
+                if (registered.putIfAbsent(sandboxAgent.name(), sandboxAgent) != null) {
+                    throw new IllegalArgumentException("Duplicate agent name");
+                }
+            }
+        }
+        this.sandboxAgents = Map.copyOf(registered);
+    }
+
+    private static List<Agent> agentsOfSandboxAgents(
+            io.agenticbox.sandbox.SandboxAgent... sandboxAgents) {
+        var agents = new ArrayList<Agent>();
+        if (sandboxAgents != null) {
+            for (var sandboxAgent : sandboxAgents) {
+                if (sandboxAgent != null) agents.add(sandboxAgent.agent());
+            }
+        }
+        return agents;
     }
 
     public Result run(String agent, String input) { return run(agent, List.of(Model.Item.user(input)), Options.defaults()); }
@@ -601,7 +864,12 @@ public final class Runner {
     public Result run(String agent, List<Model.Item> input, Options options) {
         // Every invocation runs inside its own trace, as the reference does, so exporters see one
         // trace per run with a task span (and a turn span per model turn) nested inside it.
-        return inRunTrace(trace -> runInTraceBody(agent, input, options));
+        return inRunTrace(tracingFor(options), trace -> runInTraceBody(agent, input, options));
+    }
+
+    /** The tracing configuration a run uses: its own override, else the runner default. */
+    private TracingConfig tracingFor(Options options) {
+        return options != null && options.tracing() != null ? options.tracing() : tracing;
     }
 
     /**
@@ -610,13 +878,18 @@ public final class Runner {
      * the body receives a possibly-null trace.
      */
     private <T> T inRunTrace(java.util.function.Function<io.agenticbox.tracing.Trace, T> body) {
-        if (tracing.disabled()) {
+        return inRunTrace(tracing, body);
+    }
+
+    private <T> T inRunTrace(TracingConfig effectiveTracing,
+                             java.util.function.Function<io.agenticbox.tracing.Trace, T> body) {
+        if (effectiveTracing.disabled()) {
             return body.apply(null);
         }
         io.agenticbox.tracing.TraceOptions options = new io.agenticbox.tracing.TraceOptions(
-                tracing.traceId(), taskSpanName(), tracing.groupId(), tracing.traceMetadata(), null,
-                tracing.tracingApiKey());
-        return io.agenticbox.tracing.TracingContext.withTrace(taskSpanName(), body, options);
+                effectiveTracing.traceId(), taskSpanName(effectiveTracing), effectiveTracing.groupId(),
+                effectiveTracing.traceMetadata(), null, effectiveTracing.tracingApiKey());
+        return io.agenticbox.tracing.TracingContext.withTrace(taskSpanName(effectiveTracing), body, options);
     }
 
     /**
@@ -625,7 +898,8 @@ public final class Runner {
      */
     private Result resumeInTrace(State state, ApprovalDecision decision) {
         admitPendingInput(state);
-        if (tracing.disabled()) {
+        TracingConfig effectiveTracing = tracingFor(state.options);
+        if (effectiveTracing.disabled()) {
             // A disabled runner never restores tracing state; the reference clears it too.
             state.trace = null;
             state.agentSpan = null;
@@ -633,7 +907,8 @@ public final class Runner {
             return driveWithSpans(state, decision, EventType.RESUMED, null);
         }
         if (state.trace == null) {
-            return inRunTrace(trace -> driveWithSpans(state, decision, EventType.RESUMED, null));
+            return inRunTrace(effectiveTracing,
+                    trace -> driveWithSpans(state, decision, EventType.RESUMED, null));
         }
         return io.agenticbox.tracing.TracingContext.withTrace(state.trace,
                 trace -> driveWithSpans(state, decision, EventType.RESUMED, null));
@@ -641,7 +916,11 @@ public final class Runner {
 
     /** The task span name: the configured workflow name, or the reference's default. */
     private String taskSpanName() {
-        return tracing.workflowName() != null ? tracing.workflowName() : TASK_SPAN_NAME;
+        return taskSpanName(tracing);
+    }
+
+    private static String taskSpanName(TracingConfig config) {
+        return config.workflowName() != null ? config.workflowName() : TASK_SPAN_NAME;
     }
 
     private Result runInTraceBody(String agent, List<Model.Item> input, Options options) {
@@ -651,6 +930,18 @@ public final class Runner {
                 ? options.reasoningItemIdPolicy() : reasoningItemIdPolicy;
         state.errorHandlers = options.errorHandlers() != null
                 ? options.errorHandlers() : errorHandlers;
+        state.handoffInputFilter = handoffInputFilter;
+        state.callModelInputFilter = options.callModelInputFilter() != null
+                ? options.callModelInputFilter() : callModelInputFilter;
+        state.toolErrorFormatter = options.toolErrorFormatter() != null
+                ? options.toolErrorFormatter() : toolErrorFormatter;
+        state.outputGuardrailBlockedMessage = options.outputGuardrailBlockedMessage() != null
+                ? options.outputGuardrailBlockedMessage() : outputGuardrailBlockedMessage;
+        state.runHandoffInputGuardrails = options.runHandoffInputGuardrails() != null
+                ? options.runHandoffInputGuardrails() : runHandoffInputGuardrails;
+        state.sandbox = options.sandbox() != null ? options.sandbox() : sandbox;
+        SessionInputCallback effectiveSessionInput = options.sessionInput() != null
+                ? options.sessionInput() : sessionInputCallback;
         var runInput = List.copyOf(input);
         // A server-managed conversation owns the turn history, so the session snapshot is neither
         // replayed into the model nor folded into the frame (mirrors includeHistoryInPreparedInput).
@@ -670,12 +961,12 @@ public final class Runner {
                     .toList();
         }
         var frame = new Frame(initialAgent, historyForModel);
-        if (options.session() == null || options.sessionInput() == null) {
+        if (options.session() == null || effectiveSessionInput == null) {
             frame.history.addAll(runInput);
         } else {
             options.cancellation().check();
             List<Model.Item> replay;
-            try { replay = List.copyOf(options.sessionInput().combine(historyForModel, runInput)); }
+            try { replay = List.copyOf(effectiveSessionInput.combine(historyForModel, runInput)); }
             catch (CancellationException failure) { throw failure; }
             catch (RuntimeException failure) { throw new RunException(GUARDRAIL, "Session input callback failed"); }
             frame.history.clear();
@@ -697,7 +988,7 @@ public final class Runner {
         // The reference prepares the payload as history plus this turn's input and prunes tool calls
         // and results that no longer pair up. Only session rows are eligible: the caller's input is
         // sent as given, exactly like the reference's pruning index set.
-        if (options.session() != null && !serverManaged && options.sessionInput() == null) {
+        if (options.session() != null && !serverManaged && effectiveSessionInput == null) {
             var pruningIndexes = new java.util.LinkedHashSet<Integer>();
             for (int index = 0; index < historyForModel.size(); index++) pruningIndexes.add(index);
             var pruned = io.agenticbox.runner.SessionItems.dropOrphanToolCalls(
@@ -858,266 +1149,331 @@ public final class Runner {
                 // Rebuild enabled/MCP actions before acting on a restored pending call so
                 // per-call approval remains bound to the currently advertised definition.
                 var frame = state.stack.element();
+                ensureSandboxPrepared(state, frame.agent, frame);
                 frame.enabled = enabledActions(state, frame.agent);
+                // A restored call whose tool the run still does not configure keeps the placeholder
+                // rebuilt from checkpoint metadata, so invoking it fails loudly instead of vanishing.
+                frame.restoredTools.forEach((name, restored) -> frame.enabled.putIfAbsent(name, restored));
             }
             while (true) {
-                state.options.cancellation().check();
-                var frame = state.stack.element();
-                var agent = frame.agent;
-                if (frame.index == frame.pending.size()) {
-                    if (state.turns == state.options.maxTurns()) {
-                        // The reference surfaces an exhausted turn budget as an error the run's
-                        // handlers may answer with a final output; only an unanswered budget fails.
-                        var exhausted = new RunException(MAX_TURNS, "Model turn limit exceeded");
-                        var handled = prepareRunErrorFinalOutput(state, agent, exhausted);
-                        if (handled != null) {
-                            var completed = finish(state, handled.finalOutput());
-                            if (completed != null) return completed;
-                        }
-                        if (state.agentSpan != null) {
-                            state.agentSpan.setError(new io.agenticbox.tracing.SpanError(
-                                    "Max turns exceeded",
-                                    io.agenticbox.tracing.TracingJson.obj()
-                                            .put("max_turns", state.options.maxTurns())));
-                        }
-                        throw exhausted;
-                    }
-                    io.agenticbox.runner.RunnerTracing.finishRunnerSpan(state.turnSpan);
-                    state.turns++;
-                    if (state.taskSpan != null) {
-                        // The reference ensures the agent span before each turn, parented under the
-                        // invocation span, and then nests the turn span inside the agent span.
-                        state.agentSpan = io.agenticbox.runner.RunnerTracing.ensureAgentSpan(
-                                agent.name(), handoffNames(agent), toolNames(agent),
-                                outputSchemaName(agent), state.agentSpan, state.taskSpan.span());
-                        state.turnSpan = io.agenticbox.runner.RunnerTracing.startTurnSpan(
-                                state.turns, agent.name(), state.agentSpan);
-                    }
-                    var enabledActions = enabledActions(state, agent);
-                    frame.enabled = enabledActions;
-                    var response = respond(state, frame, enabledActions);
-                    awaitInputBatch(state);
-                    frame.lastResponse = response;
-                    state.responses.add(response);
-                    // The supplemental answers belonged to the response that requested the handoffs;
-                    // once a new response arrives they have been delivered and are done.
-                    state.ignoredHandoffOutputs.clear();
-                    // The agent now has a run in flight, so the next turn is a continuation of it.
-                    state.noActiveAgentRun = false;
-                    state.sawModelResponse = true;
-                    state.usage = state.usage.plus(response.usage());
-                    // The reference records every model response against both the invocation span
-                    // and the turn that produced it, which is what exporters sum into span usage.
-                    io.agenticbox.runner.RunnerTracing.recordRunnerSpanUsage(state.taskSpan, response.usage());
-                    io.agenticbox.runner.RunnerTracing.recordRunnerSpanUsage(state.turnSpan, response.usage());
-                    var calls = response.items().stream().filter(item -> item.kind() == TOOL_CALL).toList();
-                    validateCalls(state, frame, calls, enabledActions);
-                    // An ignored handoff request must never reach history, exactly as the reference
-                    // drops it from the step; its answer travels as a supplemental item instead.
-                    response.items().forEach(item -> {
-                        if (item.kind() == TOOL_CALL && frame.ignoredHandoffs.containsKey(item.id())) return;
-                        append(state, frame, item);
-                    });
-                    if (calls.isEmpty()) {
-                        // A model that answered with a refusal instead of text has produced no final
-                        // output; the reference turns that into a refusal error its handlers may
-                        // answer, so the run ends on the handler's output or on the refusal itself.
-                        var refusal = io.agenticbox.runner.OutputMessages.refusalIn(response.items());
-                        if (refusal != null) {
-                            var refused = new io.agenticbox.error.ModelRefusalException(refusal);
-                            var answered = prepareRunErrorFinalOutput(state, agent, refused);
-                            if (answered == null) throw refused;
-                            var completed = finish(state, answered.finalOutput());
-                            if (completed != null) return completed;
-                            throw refused;
-                        }
-                        var value = finalValue(agent, response.items());
-                        var completed = finish(state, value);
-                        if (completed != null) return completed;
-                    } else {
-                        // Ignored handoff requests are answered separately, so they never execute.
-                        frame.pending = frame.ignoredHandoffs.isEmpty() ? calls
-                                : calls.stream()
-                                        .filter(item -> !frame.ignoredHandoffs.containsKey(item.id()))
-                                        .toList();
-                        frame.index = 0;
-                    }
-                    continue;
-                }
-
-                var concurrent = concurrentBatch(state, frame, agent, decision);
-                if (concurrent != null) {
-                    runConcurrentBatch(state, frame, agent, concurrent);
-                    continue;
-                }
-                var call = frame.pending.get(frame.index);
-                var missingTool = frame.missing.get(call.id());
-                if (missingTool != null) {
-                    // A call for a tool this agent does not have, reported back to the model
-                    // instead of failing the run.
-                    appendToolResult(state, frame, call, Agent.json("Tool '" + missingTool + "' not found."));
-                    frame.index++;
-                    continue;
-                }
-                var context = context(state, call.id());
-                var action = frame.enabled.get(call.name());
-                var replayOf = frame.replay.get(call.id());
-                if (replayOf != null) {
-                    // The exact invocation already committed its output in this run, so replay that
-                    // result rather than executing the tool a second time.
-                    append(state, frame, replayOf);
-                    frame.index++;
-                    continue;
-                }
-                // Every action actually invoked, handoffs included, counts as a used tool for the
-                // agent that invoked it; the tracker only needs presence, not the final list.
-                recordToolUse(state, agent, call.name());
-                if (action instanceof Agent.Handoff handoff) {
-                    // The transfer is exported as its own span so an exporter can draw the edge
-                    // between the two agents, exactly as the reference does around a handoff.
-                    io.agenticbox.tracing.Span<io.agenticbox.tracing.SpanData.HandoffSpanData> handoffSpan =
-                            startHandoffSpan(agent.name(), handoff.target(), spanParent(state));
-                    try {
-                        // The reference reports the extra requests on the handoff span so an exporter
-                        // can see that the model asked for more than one agent.
-                        if (!frame.ignoredHandoffs.isEmpty() && handoffSpan != null) {
-                            var requested = new ArrayList<String>();
-                            requested.add(handoff.target());
-                            for (var ignored : frame.ignoredHandoffs.values()) {
-                                if (frame.enabled.get(ignored.name()) instanceof Agent.Handoff other) {
-                                    requested.add(other.target());
-                                }
+                try {
+                    state.options.cancellation().check();
+                    ensureAgentToolStreams(state);
+                    var frame = state.stack.element();
+                    var agent = frame.agent;
+                    if (frame.index == frame.pending.size()) {
+                        int effectiveMaxTurns = frame.maxTurnsOverride != null
+                                ? frame.maxTurnsOverride : state.options.maxTurns();
+                        int turnsUsed = frame.maxTurnsOverride != null
+                                ? frame.turns : state.turns;
+                        if (turnsUsed >= effectiveMaxTurns) {
+                            // The reference surfaces an exhausted turn budget as an error the run's
+                            // handlers may answer with a final output; only an unanswered budget fails.
+                            var exhausted = new RunException(MAX_TURNS, "Model turn limit exceeded");
+                            var handled = prepareRunErrorFinalOutput(state, agent, exhausted);
+                            if (handled != null) {
+                                var completed = finish(state, handled.finalOutput());
+                                if (completed != null) return completed;
+                                continue;
                             }
-                            var data = JSON.createObjectNode();
-                            var agentsNode = data.putArray("requested_agents");
-                            requested.forEach(agentsNode::add);
-                            handoffSpan.setError(new io.agenticbox.tracing.SpanError(
-                                    "Multiple handoffs requested", data));
+                            if (state.agentSpan != null) {
+                                state.agentSpan.setError(new io.agenticbox.tracing.SpanError(
+                                        "Max turns exceeded",
+                                        io.agenticbox.tracing.TracingJson.obj()
+                                                .put("max_turns", effectiveMaxTurns)));
+                            }
+                            throw exhausted;
                         }
-                        check(handoff.onHandoff(), context, call.data());
-                        appendToolResult(state, frame, call, Agent.json(Map.of("transferredTo", handoff.target())));
+                        io.agenticbox.runner.RunnerTracing.finishRunnerSpan(state.turnSpan);
+                        state.turns++;
+                        frame.turns++;
+                        if (state.taskSpan != null) {
+                            // The reference ensures the agent span before each turn, parented under the
+                            // invocation span, and then nests the turn span inside the agent span.
+                            state.agentSpan = io.agenticbox.runner.RunnerTracing.ensureAgentSpan(
+                                    agent.name(), handoffNames(agent), toolNames(agent),
+                                    outputSchemaName(agent), state.agentSpan, state.taskSpan.span());
+                            state.turnSpan = io.agenticbox.runner.RunnerTracing.startTurnSpan(
+                                    state.turns, agent.name(), state.agentSpan);
+                        }
+                        ensureSandboxPrepared(state, agent, frame);
+                        var enabledActions = enabledActions(state, agent);
+                        frame.enabled = enabledActions;
+                        var response = attributeToolSearchResponse(agent,
+                                respond(state, frame, enabledActions));
+                        awaitInputBatch(state);
+                        frame.lastResponse = response;
+                        state.responses.add(response);
+                        // The supplemental answers belonged to the response that requested the handoffs;
+                        // once a new response arrives they have been delivered and are done.
+                        state.ignoredHandoffOutputs.clear();
+                        // The agent now has a run in flight, so the next turn is a continuation of it.
+                        state.noActiveAgentRun = false;
+                        state.sawModelResponse = true;
+                        state.usage = state.usage.plus(response.usage());
+                        // The reference records every model response against both the invocation span
+                        // and the turn that produced it, which is what exporters sum into span usage.
+                        io.agenticbox.runner.RunnerTracing.recordRunnerSpanUsage(state.taskSpan, response.usage());
+                        io.agenticbox.runner.RunnerTracing.recordRunnerSpanUsage(state.turnSpan, response.usage());
+                        var calls = response.items().stream().filter(item -> item.kind() == TOOL_CALL).toList();
+                        validateCalls(state, frame, calls, enabledActions, response.items());
+                        // An ignored handoff request must never reach history, exactly as the reference
+                        // drops it from the step; its answer travels as a supplemental item instead.
+                        response.items().forEach(item -> {
+                            if (item.kind() == TOOL_CALL && frame.ignoredHandoffs.containsKey(item.id())) return;
+                            append(state, frame, item);
+                        });
+                        var hostedResults = executeHostedCalls(state, frame, agent, response.items(), enabledActions);
+                        for (var hostedResult : hostedResults) append(state, frame, hostedResult);
+                        var toolSearchResults = executeToolSearchCalls(state, agent, response.items(), enabledActions);
+                        for (var toolSearchResult : toolSearchResults) append(state, frame, toolSearchResult);
+                        if (calls.isEmpty()) {
+                            if (!hostedResults.isEmpty() || !toolSearchResults.isEmpty()) {
+                                // Hosted calls / client tool searches were answered with their output
+                                // items; continue to the next turn so the model can read those results
+                                // instead of finishing on the call response.
+                                continue;
+                            }
+                            // A model that answered with a refusal instead of text has produced no final
+                            // output; the reference turns that into a refusal error its handlers may
+                            // answer, so the run ends on the handler's output or on the refusal itself.
+                            var refusal = io.agenticbox.runner.OutputMessages.refusalIn(response.items());
+                            if (refusal != null) {
+                                var refused = new io.agenticbox.error.ModelRefusalException(refusal);
+                                var answered = prepareRunErrorFinalOutput(state, agent, refused);
+                                if (answered == null) throw refused;
+                                var completed = finish(state, answered.finalOutput());
+                                if (completed != null) return completed;
+                                continue;
+                            }
+                            var value = finalValue(agent, response.items());
+                            var completed = finish(state, value);
+                            if (completed != null) return completed;
+                        } else {
+                            // Ignored handoff requests are answered separately, so they never execute.
+                            frame.pending = frame.ignoredHandoffs.isEmpty() ? calls
+                                    : calls.stream()
+                                            .filter(item -> !frame.ignoredHandoffs.containsKey(item.id()))
+                                            .toList();
+                            frame.index = 0;
+                        }
+                        continue;
+                    }
+
+                    var concurrent = concurrentBatch(state, frame, agent, decision);
+                    if (concurrent != null) {
+                        runConcurrentBatch(state, frame, agent, concurrent);
+                        continue;
+                    }
+                    var call = frame.pending.get(frame.index);
+                    var missingTool = frame.missing.get(call.id());
+                    if (missingTool != null) {
+                        // A call for a tool this agent does not have, reported back to the model
+                        // instead of failing the run. A deferred tool that was never loaded gets the
+                        // reference's dedicated message so the model knows to call tool_search first.
+                        String defaultNotFound = "not_loaded".equals(frame.missingReason.get(call.id()))
+                                ? "Error: Tool " + missingTool + " is not loaded for the current agent. "
+                                        + "The requested function was not executed. Call tool_search to load it, "
+                                        + "then retry the original function call with the same arguments."
+                                : "Tool '" + missingTool + "' not found.";
+                        appendToolResult(state, frame, call, Agent.json(
+                                formatToolError(state, agent, io.agenticbox.runner.ToolErrorKind.TOOL_NOT_FOUND,
+                                        io.agenticbox.runner.ToolErrorFormatterArgs.ToolType.FUNCTION,
+                                        missingTool, call.id(), defaultNotFound)));
                         frame.index++;
-                        if (handoff.filter() != null) {
-                            List<Model.Item> filtered;
-                            try { filtered = List.copyOf(handoff.filter().apply(List.copyOf(frame.history))); }
-                            catch (CancellationException failure) { throw failure; }
-                            catch (RuntimeException failure) { throw new RunException(GUARDRAIL, "Handoff history filter failed"); }
-                            frame.history.clear(); frame.history.addAll(filtered);
-                        }
-                        frame.agent = agent(handoff.target());
-                        if (state.agentSpan != null) {
-                            // A transfer closes the departing agent's span so the next turn opens a
-                            // fresh one for the agent that now handles the run, as the reference does.
-                            state.agentSpan.end();
-                            state.agentSpan = null;
-                            io.agenticbox.tracing.TracingContext.resetCurrentSpan();
-                        }
-                        emit(state, EventType.AGENT_CHANGED, call.id(), null);
-                        // The receiving agent starts its own run, which re-arms the announcement and
-                        // the optional handoff input check.
-                        state.noActiveAgentRun = true;
-                        // The ignored requests are answered with the reference's fixed message, which
-                        // a server-managed conversation receives as a supplemental item next turn.
-                        for (var ignored : frame.ignoredHandoffs.values()) {
-                            state.ignoredHandoffOutputs.put(ignored.id(),
-                                    toolResult(ignored, Agent.json(
-                                            "Multiple handoffs detected, ignoring this one.")));
-                        }
-                        frame.ignoredHandoffs.clear();
-                    } finally {
-                        if (handoffSpan != null) handoffSpan.end();
+                        continue;
                     }
-                    continue;
-                }
-                var approval = action instanceof Agent.Tool tool ? tool.approval() : ((Agent.AgentTool) action).approval();
-                var invocationFingerprint = invocationFingerprint(call, action);
-                validateApprovalInvocation(state, agent.name(), call.id(), invocationFingerprint);
-                // Guardrails run immediately before execution, and additionally before an approval
-                // interruption only when the run asked for that ordering.
-                if (decision == null && effectiveToolExecution(state).preApprovalInputGuardrails()
-                        && action instanceof Agent.Tool approvalTool) {
-                    var outcome = runToolInputGuardrails(state, frame, agent, approvalTool,
-                            context, call, false);
-                    if (outcome.result() != null) return outcome.result();
-                    if (outcome.rejected()) continue;
-                }
-                var stored = decision == null
-                        ? state.approvals.resolve(agent.name(), call.name(), call.id())
-                        : new io.agenticbox.state.ApprovalStore.Resolution(null, null);
-                if (decision == null && stored.decision() == null
-                        && needsApproval(approval, context, call.data())) {
-                    // Preserve the exact invocation and advertised MCP definition that
-                    // caused this checkpoint. Resume must compare against this value,
-                    // not merely bind the decision to whatever is advertised later.
-                    bindApprovalInvocation(state, agent.name(), call.id(), invocationFingerprint);
-                    emit(state, EventType.APPROVAL_REQUIRED, call.id(), null);
-                    String token = UUID.randomUUID().toString();
-                    state.parkedAtInterruption = true;
-                    // A pause is only reachable after the provider accepted the response, so the
-                    // checkpoint records that acceptance and the server owner it belongs to.
-                    if (io.agenticbox.runner.ServerConversationTracker.getServerConversationOwner(
-                            state.conversationId, state.previousResponseId) != null) {
-                        state.acceptedResponse = true;
+                    var context = context(state, call.id());
+                    var action = frame.enabled.get(call.name());
+                    var replayOf = frame.replay.get(call.id());
+                    if (replayOf != null) {
+                        // The exact invocation already committed its output in this run, so replay that
+                        // result rather than executing the tool a second time.
+                        append(state, frame, replayOf);
+                        frame.index++;
+                        continue;
                     }
-                    if (durable == null) checkpoints.put(token, state);
-                    else durable.store().save(token, encode(state));
-                    return new Paused(state.id, token, agent.name(), call, state.usage,
-                            state.toolInputGuardrailResults, state.toolOutputGuardrailResults,
-                            state.inputGuardrailResults, state.outputGuardrailResults,
-                            state.reasoningItemIdPolicy, state.originalInput, state.newItems);
-                }
-                boolean approved;
-                String rejectionMessage;
-                if (decision != null) {
-                    state.approvals.record(agent.name(), call.name(), call.id(),
-                            decision.approved(), decision.always(), decision.message());
-                    bindApprovalInvocation(state, agent.name(), call.id(), invocationFingerprint);
-                    approved = decision.approved();
-                    rejectionMessage = decision.message();
-                    decision = null;
-                } else {
-                    if (stored.exact() && stored.decision() != null) {
-                        // Legacy exact-call records are bound to the first invocation observed
-                        // after restoring a checkpoint. Subsequent argument/caller changes fail.
+                    // Every action actually invoked, handoffs included, counts as a used tool for the
+                    // agent that invoked it; the tracker only needs presence, not the final list.
+                    recordToolUse(state, agent, call.name());
+                    if (action instanceof Agent.Handoff handoff) {
+                        // The transfer is exported as its own span so an exporter can draw the edge
+                        // between the two agents, exactly as the reference does around a handoff.
+                        io.agenticbox.tracing.Span<io.agenticbox.tracing.SpanData.HandoffSpanData> handoffSpan =
+                                startHandoffSpan(agent.name(), handoff.target(), spanParent(state));
+                        try {
+                            // The reference reports the extra requests on the handoff span so an exporter
+                            // can see that the model asked for more than one agent.
+                            if (!frame.ignoredHandoffs.isEmpty() && handoffSpan != null) {
+                                var requested = new ArrayList<String>();
+                                requested.add(handoff.target());
+                                for (var ignored : frame.ignoredHandoffs.values()) {
+                                    if (frame.enabled.get(ignored.name()) instanceof Agent.Handoff other) {
+                                        requested.add(other.target());
+                                    }
+                                }
+                                var data = JSON.createObjectNode();
+                                var agentsNode = data.putArray("requested_agents");
+                                requested.forEach(agentsNode::add);
+                                handoffSpan.setError(new io.agenticbox.tracing.SpanError(
+                                        "Multiple handoffs requested", data));
+                            }
+                            check(handoff.onHandoff(), context, call.data());
+                            appendToolResult(state, frame, call, Agent.json(Map.of("transferredTo", handoff.target())));
+                            frame.index++;
+                            var handoffFilter = handoff.filter() != null
+                                    ? handoff.filter() : state.handoffInputFilter;
+                            if (handoffFilter != null) {
+                                List<Model.Item> filtered;
+                                try { filtered = List.copyOf(handoffFilter.apply(List.copyOf(frame.history))); }
+                                catch (CancellationException failure) { throw failure; }
+                                catch (RuntimeException failure) { throw new RunException(GUARDRAIL, "Handoff history filter failed"); }
+                                frame.history.clear(); frame.history.addAll(filtered);
+                            }
+                            var nextAgent = agent(handoff.target());
+                            frame.agent = nextAgent;
+                            emitAgentHandoffHooks(state, frame, agent, nextAgent);
+                            if (state.agentSpan != null) {
+                                // A transfer closes the departing agent's span so the next turn opens a
+                                // fresh one for the agent that now handles the run, as the reference does.
+                                state.agentSpan.end();
+                                state.agentSpan = null;
+                                io.agenticbox.tracing.TracingContext.resetCurrentSpan();
+                            }
+                            emit(state, EventType.AGENT_CHANGED, call.id(), null);
+                            // The receiving agent starts its own run, which re-arms the announcement and
+                            // the optional handoff input check.
+                            state.noActiveAgentRun = true;
+                            // The ignored requests are answered with the reference's fixed message, which
+                            // a server-managed conversation receives as a supplemental item next turn.
+                            for (var ignored : frame.ignoredHandoffs.values()) {
+                                state.ignoredHandoffOutputs.put(ignored.id(),
+                                        toolResult(ignored, Agent.json(
+                                                "Multiple handoffs detected, ignoring this one.")));
+                            }
+                            frame.ignoredHandoffs.clear();
+                        } finally {
+                            if (handoffSpan != null) handoffSpan.end();
+                        }
+                        continue;
+                    }
+                    var approval = action instanceof Agent.Tool tool ? tool.approval() : ((Agent.AgentTool) action).approval();
+                    var invocationFingerprint = invocationFingerprint(call, action);
+                    validateApprovalInvocation(state, agent.name(), call.id(), invocationFingerprint);
+                    // Guardrails run immediately before execution, and additionally before an approval
+                    // interruption only when the run asked for that ordering.
+                    if (decision == null && effectiveToolExecution(state).preApprovalInputGuardrails()
+                            && action instanceof Agent.Tool approvalTool) {
+                        var outcome = runToolInputGuardrails(state, frame, agent, approvalTool,
+                                context, call, false);
+                        if (outcome.result() != null) return outcome.result();
+                        if (outcome.rejected()) continue;
+                    }
+                    var stored = decision == null
+                            ? state.approvals.resolve(agent.name(), call.name(), call.id())
+                            : new io.agenticbox.state.ApprovalStore.Resolution(null, null);
+                    if (decision == null && stored.decision() == null
+                            && needsApproval(approval, context, call.data())) {
+                        // Preserve the exact invocation and advertised MCP definition that
+                        // caused this checkpoint. Resume must compare against this value,
+                        // not merely bind the decision to whatever is advertised later.
                         bindApprovalInvocation(state, agent.name(), call.id(), invocationFingerprint);
+                        emit(state, EventType.APPROVAL_REQUIRED, call.id(), null);
+                        String token = UUID.randomUUID().toString();
+                        state.parkedAtInterruption = true;
+                        // A pause is only reachable after the provider accepted the response, so the
+                        // checkpoint records that acceptance and the server owner it belongs to.
+                        if (io.agenticbox.runner.ServerConversationTracker.getServerConversationOwner(
+                                state.conversationId, state.previousResponseId) != null) {
+                            state.acceptedResponse = true;
+                        }
+                        interruptSandbox(state);
+                        closeAgentToolStreams(state);
+                        if (durable == null) checkpoints.put(token, state);
+                        else durable.store().save(token, encode(state));
+                        return new Paused(state.id, token, agent.name(), call, state.usage,
+                                state.toolInputGuardrailResults, state.toolOutputGuardrailResults,
+                                state.inputGuardrailResults, state.outputGuardrailResults,
+                                state.reasoningItemIdPolicy, state.originalInput, state.newItems);
                     }
-                    approved = stored.decision() == null || stored.decision();
-                    rejectionMessage = stored.rejectionMessage();
-                }
-                if (!approved) {
-                    String message = rejectionMessage == null
-                            ? "Tool execution was not approved." : rejectionMessage;
-                    appendToolResult(state, frame, call, Agent.json(Map.of("error", message)));
-                    frame.index++;
-                    continue;
-                }
-                emit(state, EventType.TOOL_START, call.id(), null);
-                if (action instanceof Agent.Tool guardedTool) {
-                    var outcome = runToolInputGuardrails(state, frame, agent, guardedTool,
-                            context, call, true);
-                    if (outcome.result() != null) return outcome.result();
-                    if (outcome.rejected()) continue;
-                }
-                if (action instanceof Agent.AgentTool nested) {
-                    List<Model.Item> childInput = resolveAgentToolInput(nested, context, call);
-                    state.stack.push(new Frame(agent(nested.target()), childInput));
-                    emit(state, EventType.AGENT_CHANGED, call.id(), null);
-                    checkInput(state, childInput, false);
-                } else {
-                    var tool = (Agent.Tool) action;
-                    var output = execute(state, agent, tool, context, call, spanParent(state),
-                    traceIncludesSensitiveData());
-                    appendToolResult(state, frame, call, output);
-                    frame.index++;
-                    emit(state, EventType.TOOL_END, call.id(), null);
-                    if (agent.stopsOnFirstTool()) {
-                        recordToolTerminalFinalization(state, call, output);
-                        var completed = finish(state, output);
-                        if (completed != null) return completed;
+                    boolean approved;
+                    String rejectionMessage;
+                    if (decision != null) {
+                        state.approvals.record(agent.name(), call.name(), call.id(),
+                                decision.approved(), decision.always(), decision.message());
+                        bindApprovalInvocation(state, agent.name(), call.id(), invocationFingerprint);
+                        approved = decision.approved();
+                        rejectionMessage = decision.message();
+                        decision = null;
+                    } else {
+                        if (stored.exact() && stored.decision() != null) {
+                            // Legacy exact-call records are bound to the first invocation observed
+                            // after restoring a checkpoint. Subsequent argument/caller changes fail.
+                            bindApprovalInvocation(state, agent.name(), call.id(), invocationFingerprint);
+                        }
+                        approved = stored.decision() == null || stored.decision();
+                        rejectionMessage = stored.rejectionMessage();
                     }
+                    if (!approved) {
+                        String defaultMessage = "Tool execution was not approved.";
+                        String message = rejectionMessage != null ? rejectionMessage
+                                : formatToolError(state, agent,
+                                        io.agenticbox.runner.ToolErrorKind.APPROVAL_REJECTED,
+                                        io.agenticbox.runner.ToolErrorFormatterArgs.ToolType.FUNCTION,
+                                        call.name(), call.id(), defaultMessage);
+                        appendToolResult(state, frame, call, Agent.json(Map.of("error", message)));
+                        frame.index++;
+                        continue;
+                    }
+                    emit(state, EventType.TOOL_START, call.id(), null);
+                    if (action instanceof Agent.Tool guardedTool) {
+                        var outcome = runToolInputGuardrails(state, frame, agent, guardedTool,
+                                context, call, true);
+                        if (outcome.result() != null) return outcome.result();
+                        if (outcome.rejected()) continue;
+                    }
+                    if (action instanceof Agent.AgentTool nested) {
+                        List<Model.Item> childInput = resolveAgentToolInput(nested, context, call);
+                        var child = new Frame(agent(nested.target()), childInput);
+                        child.toolInput = call.data();
+                        configureNestedFrame(child, frame, nested);
+                        // A tool with any observer streams its nested run: open the dispatcher before
+                        // the child frame can emit so the agent-changed event reaches its handlers.
+                        if (nested.streamObservers().isStreaming()) {
+                            child.agentToolStream = AgentToolStream.Dispatcher.open(
+                                    child.agent, call, nested.streamObservers(),
+                                    state.options.cancellation());
+                        }
+                        emitToolStartHooks(state, frame, agent, nested, call.id());
+                        state.stack.push(child);
+                        emit(state, EventType.AGENT_CHANGED, call.id(), null);
+                        checkInput(state, childInput, false);
+                        emitNestedAgentStartHooks(state, child, child.agent, childInput);
+                    } else {
+                        var tool = (Agent.Tool) action;
+                        emitToolStartHooks(state, frame, agent, tool, call.id());
+                        var output = execute(state, agent, tool, context, call, spanParent(state),
+                        traceIncludesSensitiveData());
+                        emitToolEndHooks(state, frame, agent, tool, toolOutputText(output),
+                                call.id());
+                        appendToolResult(state, frame, call, output);
+                        frame.index++;
+                        emit(state, EventType.TOOL_END, call.id(), null);
+                        if (agent.stopsOnFirstTool()) {
+                            recordToolTerminalFinalization(state, call, output);
+                            var completed = finish(state, output);
+                            if (completed != null) return completed;
+                        }
+                    }
+                } catch (AgentToolStream.OverflowException overflow) {
+                    var completed = recoverAgentToolStreamOverflow(state, overflow);
+                    if (completed != null) return completed;
                 }
             }
         } catch (RuntimeException failure) {
+            closeAgentToolStreams(state);
+            disposeAllComputers(state);
+            abandonSandbox(state);
             emit(state, EventType.FAILED, null, null);
             throw failure;
         }
@@ -1140,30 +1496,46 @@ public final class Runner {
             } catch (io.agenticbox.error.OutputGuardrailTripwireTriggered tripwire) {
                 // A blocked turn still owes the session its replay-safe effects; the rejected output
                 // and everything a resume could not safely replay stay deferred.
-                persistBlockedOutput(state);
+                persistBlockedOutput(state, tripwire);
                 throw tripwire;
             }
             state.options.cancellation().check();
             if (state.stack.size() == 1) {
                 commitSessionItems(state);
                 settlePendingCompaction(state, frame);
+                completeSandbox(state);
+                emitAgentEndHooks(state, frame, frame.agent, toolOutputText(value));
+                disposeFrameComputers(frame);
                 emit(state, EventType.COMPLETED, null, null);
                 return new Completed(state.id, frame.agent.name(), value, state.newItems, state.usage,
                         state.toolInputGuardrailResults, state.toolOutputGuardrailResults,
                         state.inputGuardrailResults, state.outputGuardrailResults,
-                        state.reasoningItemIdPolicy, state.originalInput, state.responses);
+                        state.reasoningItemIdPolicy, state.originalInput, state.responses,
+                        state.sandboxSerialized);
             }
             state.stack.pop();
+            emitAgentEndHooks(state, frame, frame.agent, toolOutputText(value));
+            disposeFrameComputers(frame);
+            // Wait for the nested run's observers before the result is handed to the parent, as the
+            // reference awaits drainAgentToolStream before reading the nested result.
+            var stream = frame.agentToolStream;
+            if (stream != null) {
+                frame.agentToolStream = null;
+                stream.drain();
+            }
             var child = frame.agent;
             var parent = state.stack.element();
             var call = parent.pending.get(parent.index++);
-            var action = parent.agent.actions.get(call.name());
+            var action = parent.enabled.get(call.name());
+            if (action == null) action = parent.agent.actions.get(call.name());
             var toolOutput = value;
             if (action instanceof Agent.AgentTool agentTool && agentTool.outputExtractor() != null) {
                 try {
                     toolOutput = Objects.requireNonNull(agentTool.outputExtractor().extract(
                             new Agent.AgentToolOutputData(state.id, child, value,
-                                    List.copyOf(frame.history), state.usage)));
+                                    List.copyOf(frame.history), state.usage,
+                                    new Agent.AgentToolInvocation(call.name(), call.id(),
+                                            call.data()))));
                 } catch (CancellationException failure) {
                     throw failure;
                 } catch (InterruptedException interrupted) {
@@ -1173,9 +1545,147 @@ public final class Runner {
                 }
             }
             append(state, parent, toolResult(call, toolOutput));
+            emitToolEndHooks(state, parent, parent.agent, action, toolOutputText(toolOutput),
+                    call.id());
             emit(state, EventType.AGENT_CHANGED, call.id(), null);
             emit(state, EventType.TOOL_END, call.id(), null);
             if (!parent.agent.stopsOnFirstTool()) return null;
+        }
+    }
+
+    /**
+     * Applies an {@link Agent.AgentTool}'s run config, run options and resume options to the child
+     * frame, mirroring the reference creating a nested runner from the inherited and explicit
+     * configuration.
+     */
+    private void configureNestedFrame(Frame child, Frame parent, Agent.AgentTool tool) {
+        io.agenticbox.run.PartialRunConfig parentBase =
+                parent != null && parent.runConfig != null ? parent.runConfig : runnerPartialConfig();
+        Object explicitModel = child.agent.model != null ? child.agent.model
+                : child.agent.modelName;
+        var inherited = io.agenticbox.run.AgentToolRunConfig.getInheritedAgentToolRunConfig(
+                parentBase, tool.runConfig(), explicitModel);
+        var merged = io.agenticbox.run.AgentToolRunConfig.mergeAgentToolRunConfig(
+                inherited, tool.runConfig());
+        child.runConfig = merged == null || merged.isEmpty() ? null : merged;
+        var runOptions = tool.runOptions();
+        if (runOptions != null) {
+            if (runOptions.context() != null) {
+                child.contextOverride = runOptions.context();
+                child.hasContextOverride = true;
+            }
+            if (runOptions.maxTurns() != null) {
+                child.maxTurnsOverride = runOptions.maxTurns();
+            }
+            if (runOptions.errorHandlers() != null) {
+                child.errorHandlersOverride = runOptions.errorHandlers();
+            }
+        }
+    }
+
+    /** This runner's own configuration in the partial shape inherited by nested agent tools. */
+    private io.agenticbox.run.PartialRunConfig runnerPartialConfig() {
+        var builder = io.agenticbox.run.PartialRunConfig.builder()
+                .modelProvider(provider)
+                .model(defaultModel)
+                .toolExecution(toolExecution)
+                .toolNotFoundBehavior(toolNotFoundBehavior)
+                .toolNameCollisionPolicy(toolNameCollisionPolicy);
+        return builder.build();
+    }
+
+    /**
+     * Reapplies nested agent-tool options to restored frames, walking from the root frame down so
+     * each child inherits its parent's merged configuration just like a fresh run.
+     */
+    private void configureRestoredNestedFrames(State state) {
+        if (state.stack.size() <= 1) return;
+        var frames = new ArrayList<Frame>(state.stack);
+        for (int index = frames.size() - 2; index >= 0; index--) {
+            var child = frames.get(index);
+            var parent = frames.get(index + 1);
+            var tool = pendingNestedTool(parent);
+            if (tool == null) continue;
+            configureNestedFrame(child, parent, tool);
+        }
+    }
+
+    private static Agent.AgentTool pendingNestedTool(Frame parent) {
+        if (parent.index < 0 || parent.index >= parent.pending.size()) return null;
+        var call = parent.pending.get(parent.index);
+        Agent.Action action = parent.enabled.get(call.name());
+        if (action == null) action = parent.agent.actions.get(call.name());
+        return action instanceof Agent.AgentTool tool ? tool : null;
+    }
+
+    /**
+     * Reattaches stream dispatchers to nested agent-tool frames that lack one, which is the shape
+     * a checkpoint-restored or in-memory paused run resumes with. A nested frame's caller is the
+     * frame below it, whose current pending call names the agent tool that owns the observers.
+     */
+    private static void ensureAgentToolStreams(State state) {
+        if (state.stack.size() <= 1) return;
+        var frames = new ArrayList<Frame>(state.stack);
+        for (int depth = 1; depth < frames.size(); depth++) {
+            var frame = frames.get(depth - 1);
+            if (frame.agentToolStream != null) continue;
+            var parent = frames.get(depth);
+            if (parent.index >= parent.pending.size()) continue;
+            var call = parent.pending.get(parent.index);
+            var action = parent.enabled.get(call.name());
+            if (action == null) action = parent.agent.actions.get(call.name());
+            if (action instanceof Agent.AgentTool tool && tool.streamObservers().isStreaming()) {
+                frame.agentToolStream = AgentToolStream.Dispatcher.open(
+                        frame.agent, call, tool.streamObservers(), state.options.cancellation());
+            }
+        }
+    }
+
+    /**
+     * Unwinds the nested agent-tool frame whose stream backlog overflowed and records the tool
+     * error result on its caller, mirroring the reference where the failed nested run surfaces as
+     * a tool error. A streaming tool nested in another streaming tool unwinds one frame per round.
+     * Returns the completed run when a caller stops on its first tool, else {@code null}.
+     */
+    private Completed recoverAgentToolStreamOverflow(State state,
+                                                     AgentToolStream.OverflowException overflow) {
+        var failure = overflow;
+        while (true) {
+            if (state.stack.size() <= 1) throw failure;
+            var top = state.stack.element();
+            if (top.agentToolStream == null) throw failure;
+            state.stack.pop();
+            disposeFrameComputers(top);
+            top.agentToolStream.abort();
+            top.agentToolStream = null;
+            var parent = state.stack.element();
+            var call = parent.pending.get(parent.index);
+            var output = Agent.json("An error occurred while running the tool.");
+            appendToolResult(state, parent, call, output);
+            parent.index++;
+            try {
+                emit(state, EventType.AGENT_CHANGED, call.id(), null);
+                emit(state, EventType.TOOL_END, call.id(), null);
+                if (parent.agent.stopsOnFirstTool()) {
+                    recordToolTerminalFinalization(state, call, output);
+                    var completed = finish(state, output);
+                    if (completed != null) return completed;
+                }
+                return null;
+            } catch (AgentToolStream.OverflowException next) {
+                failure = next;
+            }
+        }
+    }
+
+    /** Aborts every active nested agent-tool stream dispatcher, e.g. when the run fails or parks. */
+    private static void closeAgentToolStreams(State state) {
+        for (var frame : state.stack) {
+            var stream = frame.agentToolStream;
+            if (stream != null) {
+                frame.agentToolStream = null;
+                stream.abort();
+            }
         }
     }
 
@@ -1272,8 +1782,10 @@ public final class Runner {
                 policy = tool.options().enabled();
             } else if (action instanceof Agent.Handoff handoff) {
                 policy = handoff.enabled();
+            } else if (action instanceof Agent.AgentTool agentTool) {
+                policy = agentTool.enabled();
             } else {
-                policy = ((Agent.AgentTool) action).enabled();
+                policy = null;
             }
             if (policy != null) {
                 boolean available;
@@ -1299,6 +1811,16 @@ public final class Runner {
                             "Duplicate tool name found across static actions and MCP servers: " + name);
                 }
             }
+        }
+        var preparedSandbox = state.preparedSandbox.get(agent.name());
+        if (preparedSandbox != null) {
+            for (var entry : preparedSandbox.actions().entrySet()) {
+                enabled.putIfAbsent(entry.getKey(), entry.getValue());
+            }
+        }
+        // Tools a client tool_search loaded this run become callable on later turns.
+        for (var entry : state.runtimeTools.entrySet()) {
+            enabled.putIfAbsent(entry.getKey(), entry.getValue());
         }
         return enabled;
     }
@@ -1330,8 +1852,13 @@ public final class Runner {
     }
 
     private void validateCalls(State state, Frame frame, List<Model.Item> calls,
-                               Map<String, Agent.Action> enabledActions) {
+                               Map<String, Agent.Action> enabledActions,
+                               List<Model.Item> responseItems) {
         var agent = state.stack.element().agent;
+        // Deferred tools may be loaded by a tool_search_output in history or in this very response,
+        // mirroring the reference's sequential output processing.
+        var deferredHistory = new ArrayList<Model.Item>(frame.history);
+        deferredHistory.addAll(responseItems);
         var seenInResponse = new java.util.HashMap<String, String>();
         boolean handoffSeen = false;
         for (var call : calls) {
@@ -1362,6 +1889,35 @@ public final class Runner {
                 frame.missing.put(call.id(), call.name());
                 continue;
             }
+            if (action instanceof Agent.Tool deferredCheck && deferredCheck.spec().deferLoading()) {
+                // A deferred tool may only run once a tool_search output loaded it, mirroring
+                // checkDeferredFunctionToolLoaded: return_error_to_model answers with a not-loaded
+                // message, raise_error fails the run with the reference's message.
+                var loaded = io.agenticbox.runner.LoadedDeferredToolState
+                        .collectFromHistory(deferredHistory, agent.name());
+                String namespace = io.agenticbox.tool.ToolNamespaces.namespaceOf(deferredCheck);
+                String qualifiedName = io.agenticbox.utils.ToolIdentity
+                        .toolQualifiedName(call.name(), namespace);
+                if (!loaded.loads(qualifiedName, call.name(), namespace)) {
+                    if (effectiveToolNotFoundBehavior(state)
+                            != io.agenticbox.runner.ToolNotFoundBehavior.RETURN_ERROR_TO_MODEL) {
+                        String toolName = qualifiedName != null ? qualifiedName : call.name();
+                        String message = "Model produced deferred function call " + toolName
+                                + " before it was loaded via tool_search.";
+                        if (state.agentSpan != null) {
+                            state.agentSpan.setError(new io.agenticbox.tracing.SpanError(message,
+                                    io.agenticbox.tracing.TracingJson.obj()
+                                            .put("agent_name", agent.name())
+                                            .put("tool_name", toolName)
+                                            .put("tool_call_id", call.id())));
+                        }
+                        throw new io.agenticbox.error.ModelBehaviorException(message);
+                    }
+                    frame.missing.put(call.id(), call.name());
+                    frame.missingReason.put(call.id(), "not_loaded");
+                    continue;
+                }
+            }
             if (action instanceof Agent.Handoff) {
                 // The reference executes only the first requested transfer and answers the rest with
                 // IGNORED_HANDOFF_OUTPUT_MESSAGE, so a model that asks for two agents at once still
@@ -1387,6 +1943,274 @@ public final class Runner {
                 if (committed != null) frame.replay.putIfAbsent(call.id(), committed);
             }
         }
+    }
+
+    /**
+     * Records SDK-owned tool-search attribution on {@code tool_search_output} response items,
+     * mirroring {@code attributeToolSearchOutput}: the owning agent's name travels on the item so a
+     * later history replay knows which agent loaded what. Items of another kind pass through.
+     */
+    private static Model.Response attributeToolSearchResponse(Agent agent, Model.Response response) {
+        boolean changed = false;
+        var items = new ArrayList<Model.Item>(response.items().size());
+        for (var item : response.items()) {
+            if (item.kind() != TOOL_CALL) {
+                var protocol = io.agenticbox.runner.ItemBridge.protocolJson(item);
+                if (protocol != null && protocol.isObject()
+                        && "tool_search_output".equals(protocol.path("type").asText())) {
+                    var attributed = protocol.deepCopy();
+                    ((com.fasterxml.jackson.databind.node.ObjectNode) attributed)
+                            .put("toolSearchAgentName", agent.name());
+                    items.add(new Model.Item(item.kind(), item.id(), item.name(), attributed));
+                    changed = true;
+                    continue;
+                }
+            }
+            items.add(item);
+        }
+        if (!changed) return response;
+        return new Model.Response(items, response.usage(), response.responseId(),
+                response.requestId(), response.providerData(), response.rawUsage());
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Hosted tools (computer / shell / apply_patch)
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * Executes the hosted tool calls one model response emitted, returning the output items that
+     * answer them. The response is first distributed onto a {@link ProcessedResponse} by
+     * {@link ModelOutputs} (which resolves each hosted call against the matching hosted tool and
+     * raises the reference's model-behavior error when none is configured), then every resolved
+     * computer / shell / apply_patch run is executed.
+     */
+    private List<Model.Item> executeHostedCalls(State state, Frame frame, Agent agent,
+                                                List<Model.Item> responseItems,
+                                                Map<String, Agent.Action> enabledActions) {
+        var history = new ArrayList<Model.Item>(state.stack.element().history);
+        history.addAll(responseItems);
+        var hostedMcpTools = io.agenticbox.runner.LoadedDeferredToolState
+                .collectFromHistory(history, agent.name())
+                .hostedMcpTools(Set.of());
+        var processed = io.agenticbox.runner.ModelOutputs.process(
+                agent, enabledActions, responseItems, hostedMcpTools);
+        var results = new ArrayList<Model.Item>();
+        for (var run : processed.computerActions()) {
+            var call = run.toolCall() == null ? null : run.toolCall().toJson();
+            var callId = hostedCallId(call);
+            var toolAction = enabledActions.getOrDefault(run.computer().name(), null);
+            var hookTool = toolAction != null ? toolAction : run.computer();
+            emitToolStartHooks(state, frame, agent, hookTool, callId);
+            var item = executeComputerCall(state, frame, agent, run.computer(), call);
+            emitToolEndHooks(state, frame, agent, hookTool, toolOutputText(item.data()), callId);
+            results.add(item);
+        }
+        for (var run : processed.shellActions()) {
+            var call = run.toolCall() == null ? null : run.toolCall().toJson();
+            var callId = hostedCallId(call);
+            var toolAction = enabledActions.getOrDefault(run.shell().name(), null);
+            var hookTool = toolAction != null ? toolAction : run.shell();
+            emitToolStartHooks(state, frame, agent, hookTool, callId);
+            var item = executeShellCall(state, agent, run.shell(), call);
+            emitToolEndHooks(state, frame, agent, hookTool, toolOutputText(item.data()), callId);
+            results.add(item);
+        }
+        for (var run : processed.applyPatchActions()) {
+            var call = run.toolCall() == null ? null : run.toolCall().toJson();
+            var callId = hostedCallId(call);
+            var toolAction = enabledActions.getOrDefault(run.applyPatch().name(), null);
+            var hookTool = toolAction != null ? toolAction : run.applyPatch();
+            emitToolStartHooks(state, frame, agent, hookTool, callId);
+            var item = executeApplyPatchCall(state, agent, run.applyPatch(), call);
+            emitToolEndHooks(state, frame, agent, hookTool, toolOutputText(item.data()), callId);
+            results.add(item);
+        }
+        return results;
+    }
+
+    /**
+     * Executes the client-side {@code tool_search_call} items one model response emitted: the
+     * client executor attached through {@link io.agenticbox.tool.ToolSearchExecutors} runs, its
+     * tools become runtime tools for later turns, and the generated {@code tool_search_output}
+     * travels in history so the deferred gate can see what was loaded.
+     */
+    private List<Model.Item> executeToolSearchCalls(State state, Agent agent,
+                                                    List<Model.Item> responseItems,
+                                                    Map<String, Agent.Action> enabledActions) {
+        var results = new ArrayList<Model.Item>();
+        io.agenticbox.tool.ToolSearchExecutors.Executor executor = null;
+        for (var action : enabledActions.values()) {
+            if (action instanceof Agent.Tool tool
+                    && io.agenticbox.tool.ToolSearchExecutors.get(tool) != null) {
+                executor = io.agenticbox.tool.ToolSearchExecutors.get(tool);
+                break;
+            }
+        }
+        if (executor == null) return results;
+        for (var item : responseItems) {
+            if (item.kind() == TOOL_CALL) continue;
+            var protocol = io.agenticbox.runner.ItemBridge.protocolJson(item);
+            if (protocol == null || !protocol.isObject()) continue;
+            if (!"tool_search_call".equals(protocol.path("type").asText())) continue;
+            String callId = hostedCallId(protocol);
+            var arguments = protocol.path("arguments");
+            String query = arguments.isTextual() ? arguments.asText()
+                    : arguments.path("query").isTextual() ? arguments.path("query").asText() : "";
+            var context = new Agent.Context(state.id, agent.name(), callId,
+                    state.options.cancellation(),
+                    effectiveContext(state, state.stack.element()), state.usage);
+            List<Agent.Tool> matched;
+            try {
+                matched = executor.search(
+                        new io.agenticbox.tool.ToolSearchExecutors.SearchArgs(context, query));
+            } catch (java.util.concurrent.CancellationException cancelled) {
+                throw cancelled;
+            } catch (Exception failure) {
+                throw new RunException(PROTOCOL, "tool_search execution failed");
+            }
+            if (matched == null) matched = List.of();
+            for (var tool : matched) {
+                if (tool != null && tool.spec() != null) {
+                    state.runtimeTools.putIfAbsent(tool.spec().name(), tool);
+                }
+            }
+            results.add(toolSearchOutputItem(callId, matched, agent));
+        }
+        return results;
+    }
+
+    private static Model.Item toolSearchOutputItem(String callId, List<Agent.Tool> tools,
+                                                   Agent agent) {
+        var node = JSON.createObjectNode();
+        node.put("type", "tool_search_output");
+        node.put("callId", callId == null ? "" : callId);
+        node.put("status", "completed");
+        node.put("toolSearchAgentName", agent.name());
+        var array = node.putArray("tools");
+        for (var tool : tools) {
+            if (tool == null || tool.spec() == null) continue;
+            var spec = tool.spec();
+            var entry = array.addObject();
+            entry.put("type", "function");
+            entry.put("name", spec.name());
+            entry.put("description", spec.description() == null ? "" : spec.description());
+            entry.put("parameters", spec.inputSchema());
+            if (spec.deferLoading()) entry.put("deferLoading", true);
+            if (spec.providerData() != null && !spec.providerData().isNull()) {
+                entry.set("providerData", spec.providerData());
+            }
+        }
+        var providerData = node.putObject("providerData");
+        providerData.put("call_id", callId == null ? "" : callId);
+        providerData.put("execution", "client");
+        return new Model.Item(OTHER, null, null, node);
+    }
+
+    private static String hostedCallId(com.fasterxml.jackson.databind.JsonNode protocol) {
+        var id = protocol.path("callId");
+        if (!id.isTextual()) id = protocol.path("call_id");
+        return id.isTextual() && !id.asText().isBlank() ? id.asText() : null;
+    }
+
+    private Model.Item executeComputerCall(State state, Frame frame, Agent agent,
+                                           io.agenticbox.tools.hosted.ComputerTool tool,
+                                           com.fasterxml.jackson.databind.JsonNode call) {
+        String callId = hostedCallId(call);
+        var resolved = resolveComputer(state, frame, tool);
+        initializeComputer(frame, resolved);
+        var runContext = hostedRunContext(state, frame, callId);
+        var computer = resolved.computer;
+        var actions = new ArrayList<io.agenticbox.tools.hosted.ComputerAction>();
+        var batch = call.get("actions");
+        if (batch != null && batch.isArray()) {
+            for (var node : batch) {
+                actions.add(io.agenticbox.tools.hosted.ComputerAction.fromJson(node));
+            }
+        } else if (call.has("action") && !call.get("action").isNull()) {
+            actions.add(io.agenticbox.tools.hosted.ComputerAction.fromJson(call.get("action")));
+        }
+        for (var action : actions) applyComputerAction(computer, action, runContext);
+        String screenshot = computer.screenshot(runContext);
+        var output = JSON.createObjectNode();
+        output.put("type", "computer_call_result");
+        output.put("callId", callId == null ? "" : callId);
+        output.set("output", new io.agenticbox.tools.hosted.ComputerToolOutput(
+                screenshot == null ? "" : screenshot).toJson());
+        return new Model.Item(OTHER, null, null, output);
+    }
+
+    private static void applyComputerAction(io.agenticbox.tools.hosted.Computer computer,
+                                            io.agenticbox.tools.hosted.ComputerAction action,
+                                            io.agenticbox.tools.hosted.RunContext runContext) {
+        if (action instanceof io.agenticbox.tools.hosted.ComputerAction.Click click) {
+            computer.click(click.x(), click.y(), click.button(), runContext);
+        } else if (action instanceof io.agenticbox.tools.hosted.ComputerAction.DoubleClick doubleClick) {
+            computer.doubleClick(doubleClick.x(), doubleClick.y(), runContext);
+        } else if (action instanceof io.agenticbox.tools.hosted.ComputerAction.Scroll scroll) {
+            computer.scroll(scroll.x(), scroll.y(), scroll.scrollX(), scroll.scrollY(), runContext);
+        } else if (action instanceof io.agenticbox.tools.hosted.ComputerAction.Type type) {
+            computer.type(type.text(), runContext);
+        } else if (action instanceof io.agenticbox.tools.hosted.ComputerAction.Wait) {
+            computer.wait(runContext);
+        } else if (action instanceof io.agenticbox.tools.hosted.ComputerAction.Move move) {
+            computer.move(move.x(), move.y(), runContext);
+        } else if (action instanceof io.agenticbox.tools.hosted.ComputerAction.Keypress keypress) {
+            computer.keypress(keypress.keys(), runContext);
+        } else if (action instanceof io.agenticbox.tools.hosted.ComputerAction.Drag drag) {
+            computer.drag(drag.path(), runContext);
+        }
+        // A screenshot action is a no-op: the final screenshot is captured after the batch.
+    }
+
+    private Model.Item executeShellCall(State state, Agent agent,
+                                        io.agenticbox.tools.hosted.ShellTool tool,
+                                        com.fasterxml.jackson.databind.JsonNode call) {
+        String callId = hostedCallId(call);
+        var action = io.agenticbox.tools.hosted.ShellAction.fromJson(call.get("action"));
+        var result = tool.requireShell().run(action);
+        var output = JSON.createObjectNode();
+        output.put("type", "shell_call_output");
+        output.put("callId", callId == null ? "" : callId);
+        output.put("status", "completed");
+        var serialized = result.toJson();
+        if (serialized.has("output")) output.set("output", serialized.get("output"));
+        else output.putArray("output");
+        if (result.maxOutputLength() != null) output.put("maxOutputLength", result.maxOutputLength());
+        if (result.providerData() != null) output.set("providerData", result.providerData());
+        return new Model.Item(OTHER, null, null, output);
+    }
+
+    private Model.Item executeApplyPatchCall(State state, Agent agent,
+                                             io.agenticbox.tools.hosted.ApplyPatchTool tool,
+                                             com.fasterxml.jackson.databind.JsonNode call) {
+        String callId = hostedCallId(call);
+        var operation = io.agenticbox.tools.hosted.ApplyPatchOperation.fromJson(call.get("operation"));
+        var context = new io.agenticbox.tools.hosted.EditorInvocationContext(
+                hostedRunContext(state, state.stack.element(), callId), callId);
+        io.agenticbox.tools.hosted.ApplyPatchResult result;
+        try {
+            if (operation instanceof io.agenticbox.tools.hosted.ApplyPatchOperation.CreateFile create) {
+                result = tool.editor().createFile(create, context);
+            } else if (operation instanceof io.agenticbox.tools.hosted.ApplyPatchOperation.UpdateFile update) {
+                result = tool.editor().updateFile(update, context);
+            } else {
+                result = tool.editor().deleteFile(
+                        (io.agenticbox.tools.hosted.ApplyPatchOperation.DeleteFile) operation, context);
+            }
+        } catch (RuntimeException failure) {
+            result = io.agenticbox.tools.hosted.ApplyPatchResult.failed(
+                    failure.getMessage() == null ? failure.toString() : failure.getMessage());
+        }
+        var output = JSON.createObjectNode();
+        output.put("type", "apply_patch_call_output");
+        output.put("callId", callId == null ? "" : callId);
+        output.put("status", result == null || result.status()
+                == io.agenticbox.tools.hosted.ApplyPatchResult.Status.COMPLETED
+                ? "completed" : "failed");
+        if (result != null && result.output() != null && !result.output().isEmpty()) {
+            output.put("output", result.output());
+        }
+        return new Model.Item(OTHER, null, null, output);
     }
 
     /**
@@ -1490,21 +2314,28 @@ public final class Runner {
 
     private Model.Response respond(State state, Frame frame, Map<String, Agent.Action> enabledActions) {
         var agent = frame.agent;
+        var frameConfig = frame.runConfig;
+        var effectiveProvider = frameConfig != null && frameConfig.modelProvider() != null
+                ? frameConfig.modelProvider() : provider;
+        String configDefaultModel = frameConfig != null && frameConfig.model() != null
+                ? frameConfig.model() : defaultModel;
         // An explicit choice is either a name on the agent or a runner-level default, exactly the two
         // places the reference inspects before deciding whether a model's own defaults apply.
         String resolvedModelName = agent.modelName != null ? agent.modelName
-                : agent.model == null ? (defaultModel == null || defaultModel.isBlank() ? null : defaultModel)
+                : agent.model == null ? (configDefaultModel == null || configDefaultModel.isBlank() ? null : configDefaultModel)
                 : null;
         boolean explicitlyModelSet = agent.modelName != null || agent.model != null
-                || (defaultModel != null && !defaultModel.isBlank());
+                || (configDefaultModel != null && !configDefaultModel.isBlank());
         Model model;
         try {
-            model = agent.model != null ? agent.model : provider == null ? null
-                    : provider.resolve(agent.modelName == null ? defaultModel : agent.modelName);
+            model = agent.model != null ? agent.model : effectiveProvider == null ? null
+                    : effectiveProvider.resolve(agent.modelName == null ? configDefaultModel : agent.modelName);
         } catch (CancellationException failure) { throw failure; }
         catch (RuntimeException failure) { throw new RunException(MODEL, "Model provider resolution failed"); }
         if (model == null) throw new RunException(MODEL, "No model configured for agent");
-        boolean streaming = state.options.stream() != null;
+        // A nested agent tool with stream observers flips its own run to streaming even when the
+        // outer run is not streamed, as the reference passes `stream: true` to the nested runner.
+        boolean streaming = state.options.stream() != null || frame.agentToolStream != null;
         // A server-managed conversation receives only the delta this turn adds; nested agent frames
         // keep their own frame history, which already holds everything they produced.
         boolean deltaDelivery = state.conversationTracker != null && state.stack.size() == 1;
@@ -1514,10 +2345,15 @@ public final class Runner {
                         List.copyOf(state.ignoredHandoffOutputs.values()), List.of());
         // The agent's input filter rewrites the prepared payload before the call and reports which
         // original each filtered item stands for, so the tracker keeps working after redaction.
+        var modelInputFilter = agent.callModelInputFilter() != null
+                ? agent.callModelInputFilter() : state.callModelInputFilter;
+        var preparedSandbox = state.preparedSandbox.get(agent.name());
+        String agentInstructions = preparedSandbox != null
+                ? preparedSandbox.instructions() : agent.instructions;
         var application = io.agenticbox.runner.FilterApplication.apply(agent,
-                agent.callModelInputFilter(),
-                new Agent.Context(state.id, agent.name(), null, state.options.cancellation()),
-                modelHistory, agent.instructions);
+                modelInputFilter,
+                effectiveContext(state, frame),
+                modelHistory, agentInstructions);
         if (state.stack.size() == 1 && application.filterApplied()) {
             // Mirror the reference's session mirroring of the model payload: whatever the filter
             // produced for an item is what the session stores for it.
@@ -1535,8 +2371,9 @@ public final class Runner {
             emitAgentStart(state, agent, requestHistory);
         }
         var request = new Model.Request(agent.name(), application.instructions(), requestHistory,
-                enabledActions.values().stream().map(Agent.Action::spec).toList(), agent.outputSchema,
-                requestSettings(state, agent, model, resolvedModelName, explicitlyModelSet),
+                modelToolSpecs(state, frame, enabledActions), agent.outputSchema,
+                requestSettings(state, agent, model, resolvedModelName, explicitlyModelSet,
+                        frameConfig),
                 state.options.cancellation(),
                 state.previousResponseId, state.conversationId,
                 io.agenticbox.runner.RunnerTracing.getTracing(
@@ -1602,7 +2439,9 @@ public final class Runner {
                     new io.agenticbox.memory.OpenAIResponsesCompactionModelExchange(
                             request.history(), response.responseId());
             return response;
-        } catch (RunException | CancellationException | io.agenticbox.error.ModelTimeoutException failure) {
+        } catch (RunException | CancellationException
+                | io.agenticbox.error.ModelTimeoutException
+                | AgentToolStream.OverflowException failure) {
             attachKnownFailureUsage(failure, failedAttemptUsage);
             throw failure;
         } catch (InterruptedException interrupted) {
@@ -1679,7 +2518,8 @@ public final class Runner {
         io.agenticbox.model.RetryPolicy typedPolicy = typedRetry == null ? null : typedRetry.policy();
         io.agenticbox.model.RetryPolicy policy = context -> {
             if (context.error() instanceof RunException || context.error() instanceof CancellationException
-                    || context.error() instanceof InterruptedException) {
+                    || context.error() instanceof InterruptedException
+                    || context.error() instanceof AgentToolStream.OverflowException) {
                 return io.agenticbox.model.RetryDecision.no();
             }
             if (typedPolicy != null) return typedPolicy.evaluate(context);
@@ -1844,7 +2684,7 @@ public final class Runner {
     }
 
     private void checkHandoffInputIfEnabled(State state, Agent agent, List<Model.Item> input) {
-        if (!runHandoffInputGuardrails) return;
+        if (!state.runHandoffInputGuardrails) return;
         if (!state.noActiveAgentRun) return; // a continuing agent was not handed anything
         if (!state.sawModelResponse) return; // no completed source response to hand off from
         if (agent.typedInputGuards.isEmpty() && agent.inputGuards.isEmpty()) return;
@@ -1872,7 +2712,8 @@ public final class Runner {
      * a legacy model would reject, drops a stale tool choice and validates the timeout.
      */
     private JsonNode requestSettings(State state, Agent agent, Model model, String resolvedModelName,
-                                     boolean explicitlyModelSet) {
+                                     boolean explicitlyModelSet,
+                                     io.agenticbox.run.PartialRunConfig frameConfig) {
         // Any settings the caller put on the agent count as explicit, which both suppresses the
         // model's family defaults and makes the agent layer the one the legacy cleanup inspects.
         // The reference can still fall back to a store-only layer because its agents always carry a
@@ -1889,7 +2730,9 @@ public final class Runner {
                 : io.agenticbox.runner.ModelSettingsResolution
                         .implicitSettings(explicitlyModelSet, resolvedModelName);
         JsonNode merged = mergeModelSettings(null, implicit);
-        merged = mergeModelSettings(merged, modelSettings == null ? null : Model.copy(modelSettings));
+        JsonNode baseSettings = frameConfig != null && frameConfig.modelSettings() != null
+                ? frameConfig.modelSettings().toJson() : modelSettings;
+        merged = mergeModelSettings(merged, baseSettings == null ? null : Model.copy(baseSettings));
         merged = mergeModelSettings(merged, agentContribution);
         // The legacy cleanup inspects the agent layer, falling back to the implicit defaults it
         // would otherwise inherit.
@@ -2026,12 +2869,14 @@ public final class Runner {
     private void emitRawModelEvent(State state, io.agenticbox.model.StreamEvent event) {
         String agent = state.stack.element().agent.name();
         int turn = state.turns;
+        var raw = new Event(EventType.RAW_MODEL, state.id, agent, null, turn, null, event);
         if (trace != null) {
-            notify(trace, new Event(EventType.RAW_MODEL, state.id, agent, null, turn, null, event));
+            notify(trace, raw);
         }
         if (state.options.stream() != null) {
-            notify(state.options.stream(), new Event(EventType.RAW_MODEL, state.id, agent, null, turn, null, event));
+            notify(state.options.stream(), raw);
         }
+        publishToAgentToolStream(state, raw);
     }
 
     private Model.Response responseFromCompleted(io.agenticbox.model.StreamEvent.ResponseCompleted event) {
@@ -2222,9 +3067,10 @@ public final class Runner {
                                             Agent.Context context, Model.Item call) {
         JsonNode input = call.data();
         JsonNode output;
+        var details = toolCallDetails(state, call, context);
         try {
             context.cancellation().check();
-            output = Model.copy(invokeWithTimeout(tool, context, input));
+            output = Model.copy(invokeWithTimeout(tool, context, input, details));
             context.cancellation().check();
             Schemas.validate(tool.outputSchema(), output, "Invalid tool output");
         } catch (io.agenticbox.error.ToolTimeoutException timeout) {
@@ -2355,12 +3201,31 @@ public final class Runner {
      * Delegates to the shared deadline in {@code ToolTimeouts} so a direct invocation outside the
      * run loop enforces exactly the same contract.
      */
-    private static JsonNode invokeWithTimeout(Agent.Tool tool, Agent.Context context, JsonNode input)
+    /**
+     * Details handed to a details-aware tool handler: the call item, the frame's abort signal and
+     * the nested run config when the call runs inside a nested agent-tool frame.
+     */
+    private static io.agenticbox.tool.ToolCallDetails toolCallDetails(
+            State state, Model.Item call, Agent.Context context) {
+        var details = new io.agenticbox.tool.ToolCallDetails(
+                call, null, context.cancellation(), null);
+        var frame = state.stack.isEmpty() ? null : state.stack.element();
+        if (frame != null && frame.runConfig != null) {
+            io.agenticbox.run.AgentToolRunConfig.setAgentToolParentRunConfigOnDetails(
+                    details, frame.runConfig);
+        }
+        return details;
+    }
+
+    private static JsonNode invokeWithTimeout(Agent.Tool tool, Agent.Context context, JsonNode input,
+                                              io.agenticbox.tool.ToolCallDetails details)
             throws Exception {
         return io.agenticbox.tool.ToolTimeouts.call(
                 tool.spec().name(),
                 tool.options().timeoutMs(),
-                () -> tool.handler().run(context, input),
+                () -> tool.handler() instanceof Agent.DetailedHandler detailed
+                        ? detailed.runWithDetails(context, input, details)
+                        : tool.handler().run(context, input),
                 () -> context.cancellation().isCancelled());
     }
 
@@ -2453,18 +3318,33 @@ public final class Runner {
         return new ToolInputOutcome(null, true);
     }
 
-    // Per-run options win over the runner configuration, as the reference resolves them.
+    // Per-run options win over the runner configuration, and a nested agent tool's runConfig wins
+    // over both for that nested frame, as the reference creates a nested runner with the merge.
     private io.agenticbox.runner.ToolExecutionConfig effectiveToolExecution(State state) {
+        var frame = state.stack.isEmpty() ? null : state.stack.element();
+        if (frame != null && frame.runConfig != null && frame.runConfig.toolExecution() != null) {
+            return frame.runConfig.toolExecution();
+        }
         var override = state.options.toolExecution();
         return override != null ? override : toolExecution;
     }
 
     private io.agenticbox.runner.ToolNotFoundBehavior effectiveToolNotFoundBehavior(State state) {
+        var frame = state.stack.isEmpty() ? null : state.stack.element();
+        if (frame != null && frame.runConfig != null
+                && frame.runConfig.toolNotFoundBehavior() != null) {
+            return frame.runConfig.toolNotFoundBehavior();
+        }
         var override = state.options.toolNotFoundBehavior();
         return override != null ? override : toolNotFoundBehavior;
     }
 
     private io.agenticbox.runner.ToolNameCollisionPolicy effectiveToolNameCollisionPolicy(State state) {
+        var frame = state.stack.isEmpty() ? null : state.stack.element();
+        if (frame != null && frame.runConfig != null
+                && frame.runConfig.toolNameCollisionPolicy() != null) {
+            return frame.runConfig.toolNameCollisionPolicy();
+        }
         var override = state.options.toolNameCollisionPolicy();
         return override != null ? override : toolNameCollisionPolicy;
     }
@@ -2535,9 +3415,9 @@ public final class Runner {
      * generated items themselves, exactly as {@code buildCanonicalRunItemPersistencePlan} does when
      * a blocked turn has no earlier snapshot to project.</p>
      */
-    private void persistBlockedOutput(State state) {
+    private void persistBlockedOutput(State state, io.agenticbox.error.OutputGuardrailTripwireTriggered tripwire) {
         markCommittedToolResultsExecuted(state);
-        redactBlockedToolOutputs(state);
+        redactBlockedToolOutputs(state, blockedOutputMessage(state, tripwire));
         var session = state.options.session();
         if (session == null) return;
         if (!(session instanceof Session.Editable)) {
@@ -2578,12 +3458,41 @@ public final class Runner {
     }
 
     /**
+     * Resolves the message shown in place of the withheld output: a configured string or formatter
+     * (config or per-run) may replace the default placeholder, with the rejecting guardrail's name.
+     */
+    private String blockedOutputMessage(State state,
+                                        io.agenticbox.error.OutputGuardrailTripwireTriggered tripwire) {
+        String defaultMessage =
+                io.agenticbox.runner.OutputGuardrailBlockedMessages.OUTPUT_GUARDRAIL_BLOCKED_TOOL_OUTPUT;
+        if (state.outputGuardrailBlockedMessage == null) return defaultMessage;
+        var frame = state.stack.element();
+        String guardrailName = "output_guardrail";
+        try {
+            var result = tripwire == null ? null : tripwire.result();
+            var metadata = result == null ? null : result.guardrail();
+            var candidate = metadata == null ? null : metadata.name();
+            if (candidate != null && !candidate.isEmpty()) guardrailName = candidate;
+        } catch (RuntimeException ignored) {
+            // Keep the safe fallback name when the guardrail metadata is unreadable.
+        }
+        var resolver = io.agenticbox.runner.OutputGuardrailBlockedMessages.createResolver(
+                state.outputGuardrailBlockedMessage, frame.agent, context(state, null));
+        if (resolver == null) return defaultMessage;
+        try {
+            var resolved = resolver.apply(guardrailName).get();
+            return resolved == null || resolved.isEmpty() ? defaultMessage : resolved;
+        } catch (RuntimeException ignored) {
+            return defaultMessage;
+        }
+    }
+
+    /**
      * Mirrors {@code redactBlockedResponseToolOutputs}: a rejected turn must not leave the output a
      * guardrail refused in its own history, so every tool result becomes the canonical stand-in the
      * reference stores instead. Items already carrying the stand-in are left alone.
      */
-    private void redactBlockedToolOutputs(State state) {
-        var message = io.agenticbox.runner.OutputGuardrailBlockedMessages.OUTPUT_GUARDRAIL_BLOCKED_TOOL_OUTPUT;
+    private void redactBlockedToolOutputs(State state, String message) {
         for (int index = 0; index < state.newItems.size(); index++) {
             var item = state.newItems.get(index);
             if (item.kind() != Model.Kind.TOOL_RESULT) continue;
@@ -2597,6 +3506,30 @@ public final class Runner {
             }
             state.newItems.set(index, new Model.Item(item.kind(), item.id(), item.name(), sanitized));
         }
+    }
+
+    /**
+     * Formats a tool error message through the configured {@code toolErrorFormatter}, falling back
+     * to {@code defaultMessage} when none is configured or the formatter declines (returns null).
+     * Mirrors {@code resolveApprovalRejectionMessage} and {@code resolveToolNotFoundMessage}.
+     */
+    private static String formatToolError(State state, Agent agent,
+                                          io.agenticbox.runner.ToolErrorKind kind,
+                                          io.agenticbox.runner.ToolErrorFormatterArgs.ToolType toolType,
+                                          String toolName, String callId, String defaultMessage) {
+        var formatter = state.toolErrorFormatter;
+        if (formatter == null) return defaultMessage;
+        try {
+            var formatted = formatter.format(new io.agenticbox.runner.ToolErrorFormatterArgs(
+                    kind, toolType, toolName, callId, defaultMessage,
+                    new io.agenticbox.tools.hosted.RunContext(
+                            state.id, agent.name(), callId,
+                            effectiveContext(state, state.stack.element()), state.usage, null)));
+            if (formatted != null) return formatted;
+        } catch (Exception ignored) {
+            // A formatter failure falls back to the SDK default message.
+        }
+        return defaultMessage;
     }
 
     private void checkOutputGuardrails(State state, Frame frame, JsonNode value) {
@@ -2653,7 +3586,9 @@ public final class Runner {
     private io.agenticbox.runner.RunErrorHandlerResult prepareRunErrorFinalOutput(
             State state, Agent agent, Exception error) {
         if (error == null || state.pendingSessionWrite != null) return null;
-        var handlers = state.errorHandlers;
+        var current = state.stack.isEmpty() ? null : state.stack.element();
+        var handlers = current != null && current.errorHandlersOverride != null
+                ? current.errorHandlersOverride : state.errorHandlers;
         if (handlers == null || handlers.isEmpty()) return null;
         var resolution = handlers.resolve(error);
         if (resolution.isEmpty()) return null;
@@ -3268,14 +4203,354 @@ public final class Runner {
         }
     }
 
+    /**
+     * Serialized wire shape of the tool each pending call names, keyed by call id. Mirrors the
+     * per-call tool metadata the reference keeps in its serialized processed response: a resumed
+     * run needs it to rebuild a placeholder for a tool it no longer configures (a sandbox
+     * capability tool or one discovered at runtime), because those are never static actions.
+     */
+    private static Map<String, JsonNode> pendingToolMetadata(Frame frame) {
+        if (frame.pending.isEmpty()) return null;
+        Map<String, JsonNode> metadata = new LinkedHashMap<>();
+        for (var call : frame.pending) {
+            if (call.kind() != TOOL_CALL || metadata.containsKey(call.id())) continue;
+            var action = frame.enabled.get(call.name());
+            if (action == null) action = frame.agent.actions.get(call.name());
+            var serialized = serializedPendingTool(action);
+            if (serialized != null) metadata.put(call.id(), serialized);
+        }
+        return metadata.isEmpty() ? null : metadata;
+    }
+
+    /** The wire form of the tool behind a pending call, or null when it has no serializable shape. */
+    private static JsonNode serializedPendingTool(Agent.Action action) {
+        try {
+            if (action instanceof Agent.Tool tool) {
+                return io.agenticbox.serialization.SerializedTool.Function.of(tool.spec(), null).toJson();
+            }
+            if (action instanceof Agent.Hosted hosted) {
+                var providerData = hosted.spec().providerData();
+                return providerData == null || providerData.isNull() ? null : Model.copy(providerData);
+            }
+        } catch (RuntimeException ignored) {
+            // A definition that cannot be serialized simply travels without metadata: the checkpoint
+            // stays resumable whenever the same tool is configured statically.
+        }
+        return null;
+    }
+
+    /**
+     * Rebuilds the placeholder the reference's execution-tool rehydration produces for a pending
+     * call the resumed run cannot resolve statically. Only sandbox agents get one, matching the
+     * reference's {@code isSandboxAgent} guard; anything else leaves the checkpoint rejected.
+     */
+    private Agent.Action rehydratePendingTool(Agent agent, Model.Item pending,
+                                              Map<String, JsonNode> metadata) {
+        if (metadata == null || pending.id() == null) return null;
+        JsonNode serialized = metadata.get(pending.id());
+        if (serialized == null || !serialized.isObject()) return null;
+        if (!io.agenticbox.serialization.SerializedTool.TYPE_FUNCTION
+                .equals(serialized.path("type").asText(""))) {
+            return null;
+        }
+        var sandboxAgent = sandboxAgents.get(agent.name());
+        if (sandboxAgent == null) return null;
+        var baseTools = new ArrayList<Agent.Tool>();
+        for (var action : agent.actions.values()) {
+            if (action instanceof Agent.Tool tool) baseTools.add(tool);
+        }
+        var call = new io.agenticbox.types.ModelItem.FunctionCallItem(
+                null, pending.id(), pending.name(), null, null,
+                pending.data() == null ? "" : pending.data().toString(), null, null);
+        return io.agenticbox.sandbox.runtime.ToolRehydration.getSerializedFunctionToolPlaceholder(
+                new io.agenticbox.sandbox.runtime.ToolRehydration.FunctionPlaceholderArgs(
+                        sandboxAgent, baseTools, serialized, call, pending.name(), true));
+    }
+
+    /**
+     * Prepares the sandbox agent behind {@code agent} for its first turn: creates the
+     * {@link io.agenticbox.sandbox.runtime.SandboxRuntimeManager} bound to the run's
+     * {@code SandboxRunConfig}, adopts the sessions a checkpoint preserved, asks it to prepare the
+     * agent's session (capability input processing, workspace check), binds the configured
+     * capabilities to that live session, and collects their tools and instruction fragments.
+     * Mirrors the {@code sandboxRuntime.prepareAgent} call in the reference run loop, composed here
+     * because the JVM {@link Agent} is immutable.
+     */
+    private void ensureSandboxPrepared(State state, Agent agent, Frame frame) {
+        var sandboxAgent = sandboxAgents.get(agent.name());
+        if (sandboxAgent == null || state.preparedSandbox.containsKey(agent.name())) return;
+        if (state.sandbox == null) {
+            throw new io.agenticbox.error.UserError(
+                    "SandboxAgent execution requires `RunConfig.sandbox`.");
+        }
+        String runAs = io.agenticbox.sandbox.runtime.RunAsManifest.sandboxRunAsName(sandboxAgent.runAs());
+        var capabilities = sandboxAgent.capabilities();
+        var manifest = state.sandbox.manifest() != null
+                ? state.sandbox.manifest() : sandboxAgent.defaultManifest();
+        if (manifest != null) {
+            for (var capability : capabilities) manifest = capability.processManifest(manifest);
+            manifest = io.agenticbox.sandbox.runtime.RunAsManifest.manifestWithRunAsUser(
+                    io.agenticbox.sandbox.manifest.ManifestCopies.cloneManifest(manifest), runAs);
+        }
+        if (state.sandboxRuntime == null) {
+            state.sandboxRuntime = new io.agenticbox.sandbox.runtime.SandboxRuntimeManager(
+                    state.sandbox.client(), state.sandbox, null);
+            // A resumed run adopts the sessions the previous turn preserved before preparing an
+            // agent, exactly as the reference's prepareSandboxInterruptedTurnResume does, so each
+            // adopted key reuses its session instead of creating a fresh one. The manifest prepared
+            // for this agent is the trusted one: it is what lets a persisted session be rebound
+            // without widening its scope.
+            var restored = state.sandboxSerialized;
+            if (restored != null && restored.hasPreservedOwnedSessions()) {
+                state.sandboxRuntime.adoptPreservedOwnedSessions(null, restored, manifest);
+            }
+        }
+        var runtime = state.sandboxRuntime;
+        var adapted = io.agenticbox.sandbox.runtime.SandboxCapabilities.ofAll(capabilities);
+        var prepared = runtime.prepareAgent(
+                sandboxAgent.name(), manifest, runAs, adapted, List.copyOf(frame.history));
+        var bound = io.agenticbox.sandbox.runtime.SandboxAgentPreparation.bindCapabilities(
+                capabilities, prepared.session(), runAs, agent.modelName, agent.model, null, null);
+        var runtimeManifest = sandboxSessionManifest(prepared.session(), manifest);
+        var actions = new LinkedHashMap<String, Agent.Action>();
+        var fragments = new ArrayList<String>();
+        for (var capability : bound) {
+            for (var tool : capability.tools()) {
+                Agent.Action action = null;
+                if (tool instanceof Agent.Action value) {
+                    action = value;
+                } else if (tool instanceof io.agenticbox.tools.hosted.HostedTool hosted) {
+                    action = Agent.Hosted.of(hosted);
+                }
+                if (action != null) actions.putIfAbsent(action.spec().name(), action);
+            }
+            String fragment = capability.instructions(runtimeManifest);
+            if (fragment != null && !fragment.isBlank()) fragments.add(fragment);
+        }
+        String base = sandboxAgent.baseInstructions() == null ? null
+                : sandboxAgent.baseInstructions().resolve(context(state, null), sandboxAgent);
+        String instructions = io.agenticbox.sandbox.runtime.SandboxAgentPreparation.composeInstructions(
+                base, agent.instructions, fragments, runtimeManifest, null,
+                io.agenticbox.sandbox.runtime.SandboxAgentPreparation.resolveEditorPathAccess(
+                        prepared.session(), runAs));
+        state.preparedSandbox.put(agent.name(),
+                new PreparedSandbox(prepared, Map.copyOf(actions), instructions));
+    }
+
+    /** The manifest a prepared session runs with, falling back to the configured one. */
+    private static io.agenticbox.sandbox.manifest.Manifest sandboxSessionManifest(
+            io.agenticbox.sandbox.session.SandboxSession session,
+            io.agenticbox.sandbox.manifest.Manifest fallback) {
+        if (session instanceof io.agenticbox.sandbox.session.SandboxSessionStateProvider provider) {
+            try {
+                return io.agenticbox.sandbox.manifest.ManifestRecords
+                        .deserialize(provider.stateEnvelope().manifest());
+            } catch (RuntimeException ignored) {
+                // A session whose envelope cannot be read still runs with the configured manifest.
+            }
+        }
+        return fallback;
+    }
+
+    /** Serializes the sandbox runtime state, then closes owned sessions at the end of a run. */
+    private void completeSandbox(State state) {
+        var runtime = state.sandboxRuntime;
+        if (runtime == null) return;
+        try {
+            state.sandboxSerialized = runtime.serializeState();
+        } catch (RuntimeException ignored) {
+            state.sandboxSerialized = null;
+        }
+        try {
+            runtime.finalizeRuntime(
+                    io.agenticbox.sandbox.runtime.SandboxRuntimeFinalizeArgs.builder().build());
+        } finally {
+            state.sandboxRuntime = null;
+        }
+    }
+
+    /** Serializes sandbox state and preserves owned sessions while a run is parked for approval. */
+    private void interruptSandbox(State state) {
+        var runtime = state.sandboxRuntime;
+        if (runtime == null) return;
+        try {
+            state.sandboxSerialized = runtime.serializeState();
+        } catch (RuntimeException ignored) {
+            state.sandboxSerialized = null;
+        }
+        try {
+            runtime.finalizeRuntime(io.agenticbox.sandbox.runtime.SandboxRuntimeFinalizeArgs.builder()
+                    .preserveSessionsForInterruption(true).build());
+        } finally {
+            state.sandboxRuntime = null;
+        }
+    }
+
+    /** Cleans sandbox sessions after a failed run, swallowing cleanup failures. */
+    private static void abandonSandbox(State state) {
+        var runtime = state.sandboxRuntime;
+        if (runtime == null) return;
+        state.sandboxRuntime = null;
+        try {
+            runtime.finalizeRuntime(io.agenticbox.sandbox.runtime.SandboxRuntimeFinalizeArgs.builder()
+                    .preserveSessionsForInterruption(false).build());
+        } catch (RuntimeException ignored) {
+            // The run failure is what the caller must see.
+        }
+    }
+
     private Agent agent(String name) {
         var agent = agents.get(name);
         if (agent == null) throw new IllegalArgumentException("Unknown agent: " + name);
         return agent;
     }
 
+    /**
+     * Model-facing tool specs for the current step. Computer tools resolve their computer first
+     * (once per run) so the serialized definition carries the resolved display metadata, as the
+     * reference's {@code prepareAgentArtifacts} does before {@code serializeTool}.
+     */
+    private List<Model.ToolSpec> modelToolSpecs(State state, Frame frame,
+                                                Map<String, Agent.Action> enabledActions) {
+        var specs = new ArrayList<Model.ToolSpec>(enabledActions.size());
+        for (var action : enabledActions.values()) {
+            if (action instanceof Agent.Hosted hosted
+                    && hosted.tool() instanceof io.agenticbox.tools.hosted.ComputerTool computerTool) {
+                var resolved = resolveComputer(state, frame, computerTool);
+                initializeComputer(frame, resolved);
+                specs.add(hosted.specWithComputer(resolved.computer));
+            } else {
+                specs.add(action.spec());
+            }
+        }
+        return specs;
+    }
+
+    /**
+     * Returns the computer for {@code tool} in the current agent run, creating it through the
+     * tool's provider at most once per run. Mirrors the reference's per-RunContext cache so
+     * overlapping runs never share a computer.
+     */
+    private ResolvedComputer resolveComputer(State state, Frame frame,
+                                             io.agenticbox.tools.hosted.ComputerTool tool) {
+        var cached = frame.computers.get(tool);
+        if (cached != null) return cached;
+        var runContext = hostedRunContext(state, frame, null);
+        var computer = tool.computer().provide(runContext);
+        if (computer == null) {
+            throw new UserError("The computer tool did not provide a computer instance.");
+        }
+        var resolved = new ResolvedComputer(computer, tool.computer(), runContext);
+        frame.computers.put(tool, resolved);
+        return resolved;
+    }
+
+    /** Runs {@code initRun} once per resolved computer, mirroring {@code initComputerOnce}. */
+    private static void initializeComputer(Frame frame, ResolvedComputer resolved) {
+        if (!frame.initializedComputers.add(resolved.computer)) return;
+        try {
+            resolved.computer.initRun(resolved.runContext);
+        } catch (RuntimeException failure) {
+            frame.initializedComputers.remove(resolved.computer);
+            throw failure;
+        }
+    }
+
+    /** The hosted-tool run context for the current frame, identity plus user context and usage. */
+    private static io.agenticbox.tools.hosted.RunContext hostedRunContext(
+            State state, Frame frame, String callId) {
+        return new io.agenticbox.tools.hosted.RunContext(
+                state.id, frame.agent.name(), callId,
+                effectiveContext(state, frame), state.usage, frame.toolInput,
+                approvalAccess(state));
+    }
+
+    /** The approval helpers exposed on {@link io.agenticbox.tools.hosted.RunContext}. */
+    private static io.agenticbox.tools.hosted.RunApprovalAccess approvalAccess(State state) {
+        return new io.agenticbox.tools.hosted.RunApprovalAccess() {
+            @Override
+            public Boolean isToolApproved(String toolName, String callId) {
+                var frame = state.stack.isEmpty() ? null : state.stack.element();
+                if (frame == null) return null;
+                return state.approvals.resolve(frame.agent.name(), toolName, callId).decision();
+            }
+
+            @Override
+            public void approveTool(io.agenticbox.items.RunToolApprovalItem item,
+                                    boolean alwaysApprove) {
+                recordContextApproval(state, item, true, alwaysApprove, null);
+            }
+
+            @Override
+            public void rejectTool(io.agenticbox.items.RunToolApprovalItem item,
+                                   boolean alwaysReject, String message) {
+                recordContextApproval(state, item, false, alwaysReject, message);
+            }
+        };
+    }
+
+    private static void recordContextApproval(State state,
+                                              io.agenticbox.items.RunToolApprovalItem item,
+                                              boolean approved, boolean always, String message) {
+        if (item == null || item.agent() == null) {
+            throw new UserError("Tool approval item is missing its agent");
+        }
+        String toolName = item.name();
+        var raw = item.rawItem();
+        String callId = null;
+        if (raw != null) {
+            var json = raw.toJson();
+            for (var key : new String[]{"callId", "call_id", "id"}) {
+                var node = json.get(key);
+                if (node != null && node.isTextual() && !node.asText().isBlank()) {
+                    callId = node.asText();
+                    break;
+                }
+            }
+        }
+        if (toolName == null || callId == null) {
+            throw new UserError("Tool approval item is missing its call identity");
+        }
+        state.approvals.record(item.agent().name(), toolName, callId, approved, always, message);
+    }
+
+    /**
+     * Releases the computers resolved for a finished agent run, mirroring
+     * {@code disposeResolvedComputers}. A failing disposer is logged and never fails the run.
+     */
+    private static void disposeFrameComputers(Frame frame) {
+        if (frame.computers.isEmpty()) return;
+        var resolved = new ArrayList<>(frame.computers.values());
+        frame.computers.clear();
+        frame.initializedComputers.clear();
+        for (var item : resolved) {
+            try {
+                item.provider.dispose(item.computer, item.runContext);
+            } catch (RuntimeException failure) {
+                io.agenticbox.log.SensitiveLogging.logToolActionWarning(
+                        io.agenticbox.log.Loggers.LOGGER,
+                        "Failed to dispose computer for run context:", failure, failure);
+            }
+        }
+    }
+
+    /** Releases the computers of every active frame, used when a run fails. */
+    private static void disposeAllComputers(State state) {
+        for (var frame : state.stack) {
+            disposeFrameComputers(frame);
+        }
+    }
+
     private static Agent.Context context(State state, String call) {
-        return new Agent.Context(state.id, state.stack.element().agent.name(), call, state.options.cancellation());
+        var frame = state.stack.isEmpty() ? null : state.stack.element();
+        return new Agent.Context(state.id, frame == null ? null : frame.agent.name(), call,
+                state.options.cancellation(), effectiveContext(state, frame), state.usage);
+    }
+
+    /** The caller-supplied context for the current frame, honoring a nested run's override. */
+    private static Object effectiveContext(State state, Frame frame) {
+        if (frame != null && frame.hasContextOverride) return frame.contextOverride;
+        return state.options.context();
     }
 
     /**
@@ -3305,12 +4580,64 @@ public final class Runner {
         var event = Event.agentStart(state.id, agent.name(), state.turns, input);
         if (trace != null) notify(trace, event);
         if (state.options.stream() != null) notify(state.options.stream(), event);
+        publishToAgentToolStream(state, event);
+        var frame = state.stack.element();
+        var runContext = hostedRunContext(state, frame, null);
+        hooks.emitAgentStart(runContext, agent, input);
+        agent.hooks().emitAgentStart(runContext, agent, input);
+    }
+
+    /** Emits {@code agent_start} hooks for a nested agent run without a stream lifecycle event. */
+    private void emitNestedAgentStartHooks(State state, Frame frame, Agent agent,
+                                           List<Model.Item> input) {
+        var runContext = hostedRunContext(state, frame, null);
+        hooks.emitAgentStart(runContext, agent, input);
+        agent.hooks().emitAgentStart(runContext, agent, input);
+    }
+
+    private void emitAgentEndHooks(State state, Frame frame, Agent agent, String output) {
+        var runContext = hostedRunContext(state, frame, null);
+        hooks.emitAgentEnd(runContext, agent, output);
+        agent.hooks().emitAgentEnd(runContext, output);
+    }
+
+    private void emitAgentHandoffHooks(State state, Frame frame, Agent fromAgent, Agent toAgent) {
+        var runContext = hostedRunContext(state, frame, null);
+        hooks.emitAgentHandoff(runContext, fromAgent, toAgent);
+        fromAgent.hooks().emitAgentHandoff(runContext, toAgent);
+    }
+
+    private void emitToolStartHooks(State state, Frame frame, Agent agent, Object tool,
+                                    String callId) {
+        var runContext = hostedRunContext(state, frame, callId);
+        hooks.emitAgentToolStart(runContext, agent, tool, callId);
+        agent.hooks().emitAgentToolStart(runContext, tool, callId);
+    }
+
+    private void emitToolEndHooks(State state, Frame frame, Agent agent, Object tool,
+                                  String output, String callId) {
+        var runContext = hostedRunContext(state, frame, callId);
+        hooks.emitAgentToolEnd(runContext, agent, tool, output, callId);
+        agent.hooks().emitAgentToolEnd(runContext, tool, output, callId);
     }
 
     private void emit(State state, EventType type, String call, String delta) {
         String agent = state.stack.element().agent.name();
-        if (trace != null && type != EventType.TEXT_DELTA) notify(trace, new Event(type, state.id, agent, call, state.turns, null));
-        if (state.options.stream() != null) notify(state.options.stream(), new Event(type, state.id, agent, call, state.turns, delta));
+        var event = new Event(type, state.id, agent, call, state.turns, delta);
+        if (trace != null && type != EventType.TEXT_DELTA) notify(trace, event);
+        if (state.options.stream() != null) notify(state.options.stream(), event);
+        publishToAgentToolStream(state, event);
+    }
+
+    /**
+     * Hands an event to the active nested agent-tool frame's observers, when it has any. An
+     * observer backlog overflow throws into the producer here, which the run loop unwinds as a
+     * tool error on the calling agent, mirroring the reference's {@code _addItem} → {@code overflow()}.
+     */
+    private static void publishToAgentToolStream(State state, Event event) {
+        var frame = state.stack.peek();
+        if (frame == null || frame.agentToolStream == null) return;
+        frame.agentToolStream.publish(event);
     }
 
     private static void notify(Consumer<Event> observer, Event event) {
@@ -3373,7 +4700,8 @@ public final class Runner {
     private String encode(State state, String stepType) {        var session = state.options.session();
         var frames = state.stack.stream()
                 .map(f -> new io.agenticbox.state.RunState.Frame(
-                        f.agent.name(), f.history, f.pending, f.index, f.lastResponse))
+                        f.agent.name(), f.history, f.pending, f.index, f.lastResponse,
+                        pendingToolMetadata(f)))
                 .toList();
         var runState = new io.agenticbox.state.RunState(
                 io.agenticbox.state.RunStateSchema.CURRENT_SCHEMA_VERSION,
@@ -3416,6 +4744,10 @@ public final class Runner {
                 state.acceptedResponseFinalizationStarted ? Boolean.TRUE : null,
                 state.blockedSessionStartIndex
         );
+        if (state.sandboxSerialized != null) {
+            runState = io.agenticbox.sandbox.runtime.SandboxRunStateSlot.set(
+                    runState, state.sandboxSerialized);
+        }
         try {
             return runState.toJson();
         } catch (RuntimeException failure) {
@@ -3443,9 +4775,6 @@ public final class Runner {
                     .equals(saved.stepType());
             int persistedCount = saved.persistedItemCountOrZero();
             if (persistedCount < 0 || persistedCount > saved.newItems().size()
-                    || (saved.blockedSessionStartIndex() != null
-                        && (saved.sessionId() == null || saved.blockedSessionStartIndex() < 0
-                            || saved.blockedSessionStartIndex() > saved.newItems().size()))
                     || (saved.pendingSessionWrite() != null
                         && (!Objects.equals(saved.pendingSessionWrite().sessionId(), saved.sessionId())
                             || saved.pendingSessionWrite().persistedItemCount() > saved.newItems().size()))) {
@@ -3501,6 +4830,17 @@ public final class Runner {
             state.reasoningItemIdPolicy = restoredPolicy != null
                     ? restoredPolicy : reasoningItemIdPolicy;
             state.errorHandlers = errorHandlers;
+            state.handoffInputFilter = handoffInputFilter;
+            state.callModelInputFilter = callModelInputFilter;
+            state.toolErrorFormatter = toolErrorFormatter;
+            state.outputGuardrailBlockedMessage = outputGuardrailBlockedMessage;
+            state.runHandoffInputGuardrails = runHandoffInputGuardrails;
+            state.sandbox = sandbox;
+            // A checkpoint written while a sandbox turn was in flight carries the runtime state, so
+            // the resumed run can adopt the sessions the previous turn preserved instead of starting
+            // over. Mirrors the reference reading its `_sandbox` slot on resume.
+            state.sandboxSerialized = io.agenticbox.sandbox.runtime.SandboxRunStateSlot
+                    .get(saved).orElse(null);
             // A checkpoint is written while an agent run is in flight, so the resumed run continues
             // that agent instead of announcing a fresh one.
             state.noActiveAgentRun = saved.noActiveAgentRunOrTrue();
@@ -3570,7 +4910,7 @@ public final class Runner {
                 // bounds the suffix its accepted turn may rewrite.
                 state.blockedSessionStartIndex = saved.historyTransaction().alreadyPersistedCount();
             }
-            if (state.blockedSessionStartIndex != null && saved.sessionId() != null) {
+            if (saved.historyTransaction() != null && saved.sessionId() != null) {
                 // A resumed turn continues the transaction its checkpoint recorded, bound to the
                 // session that checkpoint belongs to.
                 state.sessionHistoryTransactionSessionId = saved.sessionId();
@@ -3604,8 +4944,21 @@ public final class Runner {
                 }
                 if (frame.index < 0 || frame.index >= frame.pending.size()) throw new IllegalArgumentException();
                 var pending = frame.pending.get(frame.index);
+                if (pending.kind() != TOOL_CALL) throw new IllegalArgumentException();
                 var action = frame.agent.actions.get(pending.name());
-                if (pending.kind() != TOOL_CALL || action == null || action instanceof Agent.Handoff) throw new IllegalArgumentException();
+                if (action == null) {
+                    // The call names a tool the agent does not configure statically: a sandbox
+                    // capability tool or one discovered at runtime. Rebuild it from the checkpoint's
+                    // serialized metadata as a placeholder that fails loudly if invoked, mirroring
+                    // the reference's execution-tool rehydration; a prepared sandbox agent replaces
+                    // it with the real tool before the call is dispatched.
+                    action = rehydratePendingTool(frame.agent, pending, f.pendingTools());
+                    if (action != null) {
+                        frame.enabled.put(pending.name(), action);
+                        frame.restoredTools.put(pending.name(), action);
+                    }
+                }
+                if (action == null || action instanceof Agent.Handoff) throw new IllegalArgumentException();
                 Schemas.validate(action.spec().inputSchema(), pending.data(), "Checkpoint arguments no longer valid");
                 state.stack.addLast(frame);
             }
@@ -3617,6 +4970,7 @@ public final class Runner {
                 inferLegacyCompletions(state, saved.frames());
             }
             rebuildCommittedResults(state);
+            configureRestoredNestedFrames(state);
             for (var frame : state.stack) {
                 // A commit-time checkpoint may sit past the last call of its batch; there is nothing
                 // left to pin, and the batch's results already travel with the generated items.
@@ -3665,6 +5019,13 @@ public final class Runner {
         }
     }
 
+    /** One sandbox agent's prepared turn state: live session, capability tools, instructions. */
+    private record PreparedSandbox(
+            io.agenticbox.sandbox.runtime.SandboxPreparedAgent prepared,
+            Map<String, Agent.Action> actions,
+            String instructions) {
+    }
+
     private static final class Frame {
         private Agent agent;
         private final ArrayList<Model.Item> history;
@@ -3676,11 +5037,59 @@ public final class Runner {
         private Map<String, Agent.Action> enabled = Map.of();
         /** Calls in this batch that named a tool the agent does not have, by call id. */
         private final Map<String, String> missing = new java.util.LinkedHashMap<>();
+        /** Why a missing call was unresolved: {@code not_loaded} for a deferred tool, else absent. */
+        private final Map<String, String> missingReason = new java.util.LinkedHashMap<>();
         /** Calls whose exact invocation already committed, mapped to the result to replay. */
         private final Map<String, Model.Item> replay = new java.util.LinkedHashMap<>();
+        /**
+         * Placeholder tools rebuilt from checkpoint metadata for pending calls whose tool is not a
+         * static action, by tool name. They exist only so the restored call has a shape and fails
+         * loudly when invoked; a prepared sandbox agent supplies the real tool under the same name.
+         */
+        private final Map<String, Agent.Action> restoredTools = new java.util.LinkedHashMap<>();
         /** Handoff calls this batch asked for but does not execute, by call id. */
         private final Map<String, Model.Item> ignoredHandoffs = new java.util.LinkedHashMap<>();
+        /**
+         * Stream dispatcher for a nested agent-tool frame whose tool observes events, or {@code
+         * null} when the tool has no observers (or the frame is the top-level agent). Runtime only:
+         * a resumed frame gets a fresh dispatcher from its caller's tool definition.
+         */
+        private AgentToolStream.Dispatcher agentToolStream;
+        /** Resolved computers for this agent run, keyed by tool identity (one per run). */
+        private final Map<io.agenticbox.tools.hosted.ComputerTool, ResolvedComputer> computers =
+                new java.util.IdentityHashMap<>();
+        /** Computers on which {@code initRun} already ran during this agent run. */
+        private final Set<io.agenticbox.tools.hosted.Computer> initializedComputers =
+                java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        /** Structured input of the agent-tool invocation this frame runs, when available. */
+        private Object toolInput;
+        /** Caller-supplied context override for a nested agent-tool run, when configured. */
+        private Object contextOverride;
+        private boolean hasContextOverride;
+        /** Merged run-config overrides for a nested agent-tool frame, or null for a plain frame. */
+        private io.agenticbox.run.PartialRunConfig runConfig;
+        /** Per-frame turn budget override from {@code runOptions.maxTurns}, or null. */
+        private Integer maxTurnsOverride;
+        /** Per-frame recoverable-failure handlers override from {@code runOptions.errorHandlers}. */
+        private io.agenticbox.runner.RunErrorHandlers errorHandlersOverride;
+        /** Turns consumed by this frame when it has its own budget (nested agent-tool runs). */
+        private int turns;
         private Frame(Agent agent, List<Model.Item> history) { this.agent = agent; this.history = new ArrayList<>(history); }
+    }
+
+    /** One computer resolved for a run context, with the provider that created it. */
+    private static final class ResolvedComputer {
+        final io.agenticbox.tools.hosted.Computer computer;
+        final io.agenticbox.tools.hosted.ComputerProvider provider;
+        final io.agenticbox.tools.hosted.RunContext runContext;
+
+        ResolvedComputer(io.agenticbox.tools.hosted.Computer computer,
+                         io.agenticbox.tools.hosted.ComputerProvider provider,
+                         io.agenticbox.tools.hosted.RunContext runContext) {
+            this.computer = computer;
+            this.provider = provider;
+            this.runContext = runContext;
+        }
     }
 
     private static final class State {
@@ -3699,6 +5108,8 @@ public final class Runner {
                 new io.agenticbox.state.ToolInvocationLedger();
         /** Results this runner produced, by call id, used to replay instead of executing twice. */
         private final Map<String, Model.Item> committedResults = new java.util.LinkedHashMap<>();
+        /** Tools a client-side tool_search loaded during this run, callable on later turns. */
+        private final Map<String, Agent.Tool> runtimeTools = new java.util.LinkedHashMap<>();
         /**
          * Answers for handoff requests this run ignored, by call id. They never enter history; a
          * server-managed conversation receives them as supplemental items on the next request.
@@ -3826,15 +5237,37 @@ public final class Runner {
          * reference's {@code errorHandlers}.
          */
         io.agenticbox.runner.RunErrorHandlers errorHandlers;
+        /** Global handoff input filter resolved for this run, or null when none applies. */
+        Agent.HistoryFilter handoffInputFilter;
+        /** Call-model input filter resolved for this run (per-run/runner; the agent wins later). */
+        io.agenticbox.runner.CallModelInputFilter callModelInputFilter;
+        /** Formatter for rejected and not-found tool calls, resolved for this run. */
+        io.agenticbox.runner.ToolErrorFormatter toolErrorFormatter;
+        /** Blocked-output message (string or formatter) resolved for this run. */
+        Object outputGuardrailBlockedMessage;
+        /** Whether handoff destination guardrails run before the agent's first call. */
+        boolean runHandoffInputGuardrails;
+        /** Sandbox runtime configuration resolved for this run, or null. */
+        io.agenticbox.sandbox.client.SandboxRunConfig sandbox;
+        /** Sandbox runtime manager created on demand when a sandbox agent runs. */
+        io.agenticbox.sandbox.runtime.SandboxRuntimeManager sandboxRuntime;
+        /** Sandbox state serialized before cleanup, carried on the result and the checkpoint. */
+        io.agenticbox.sandbox.runtime.SerializedSandboxState sandboxSerialized;
+        /** Prepared sandbox agents (session, capability tools, composed instructions) by agent name. */
+        final Map<String, PreparedSandbox> preparedSandbox = new LinkedHashMap<>();
         private Object compactionOwnership;
         private State(Options options, String initialAgent) {
             this(UUID.randomUUID().toString(), options, null);
+            if (options.session() instanceof io.agenticbox.memory.LegacySessionAdapter adapter) {
+                adapter.bindRunContext(() -> context(this, null));
+            }
             if (options.session() == null) {
                 base = new Session.Snapshot(0, List.of());
             } else if (options.session() instanceof io.agenticbox.memory.LegacySessionAdapter adapter
                     && adapter.delegate() instanceof io.agenticbox.memory.Session.OpenAIResponsesCompactionOwnershipAwareSession) {
                 var read = adapter.snapshotWithCompactionOwnership(
-                        new Agent.Context(id, initialAgent, null, options.cancellation()));
+                        new Agent.Context(id, initialAgent, null, options.cancellation(),
+                                options.context(), Model.Usage.ZERO));
                 base = read.snapshot();
                 compactionOwnership = read.ownership();
             } else {
@@ -3845,6 +5278,9 @@ public final class Runner {
             this.id = Objects.requireNonNull(id);
             this.options = Objects.requireNonNull(options);
             this.base = base;
+            if (options.session() instanceof io.agenticbox.memory.LegacySessionAdapter adapter) {
+                adapter.bindRunContext(() -> context(this, null));
+            }
             this.previousResponseId = options.previousResponseId();
             this.conversationId = options.conversationId();
             // The reference enables delta delivery when the caller supplies either continuation id;
@@ -3858,3 +5294,5 @@ public final class Runner {
         }
     }
 }
+
+

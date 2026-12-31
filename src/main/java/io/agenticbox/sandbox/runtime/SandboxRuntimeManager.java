@@ -2139,7 +2139,10 @@ public final class SandboxRuntimeManager {
         List<SandboxCapability> capabilities,
         List<?> input
     ) {
-        SandboxSession session = ensureSession(agentKey, agentName, manifest);
+        SandboxSession providedSession = runConfig == null ? null : runConfig.session();
+        SandboxSession session = providedSession == null
+            ? ensureSession(agentKey, agentName, manifest)
+            : ensureSession(agentKey, agentName, manifest, providedSession);
         // Startable sessions are booted lazily here, once each: a session adopted or resumed by
         // another agent must not be booted twice.
         // A session created or resumed by ensureSession has already been booted under its own reason;
@@ -2478,3 +2481,5 @@ public final class SandboxRuntimeManager {
         ));
     }
 }
+
+

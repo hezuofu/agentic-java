@@ -360,3 +360,4 @@ class FilesystemCapabilityToolsTest {
         assertEquals(1, capability.tools().size());
     }
 }
+

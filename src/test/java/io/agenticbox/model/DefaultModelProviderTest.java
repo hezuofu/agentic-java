@@ -45,3 +45,4 @@ class DefaultModelProviderTest {
                 () -> DefaultModelProvider.setDefaultModelProvider(null));
     }
 }
+
