@@ -17,6 +17,7 @@ import java.util.function.Consumer;
 /** Factory methods for the sink flavours shipped by the TypeScript implementation. */
 public final class SandboxEventSinks {
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final String POST = SandboxHttpEventRequest.POST;
 
     private SandboxEventSinks() {}
 
@@ -26,6 +27,42 @@ public final class SandboxEventSinks {
             throw new IllegalArgumentException("writer must not be null");
         }
         return event -> writer.accept(toJson(event) + "\n");
+    }
+
+    /** The same sink over the {@link SandboxJsonlEventWriter} SPI, which may fail. */
+    public static SandboxEventSink jsonl(SandboxJsonlEventWriter writer) {
+        if (writer == null) {
+            throw new IllegalArgumentException("writer must not be null");
+        }
+        return event -> writer.write(toJson(event) + "\n");
+    }
+
+    /**
+     * Builds the HTTP sink over an explicit transport. The headers are merged once, like
+     * TypeScript's captured {@code headers} object.
+     */
+    public static SandboxEventSink http(SandboxHttpEventSinkOptions options) {
+        if (options == null) {
+            throw new IllegalArgumentException("options must not be null");
+        }
+        SandboxHttpEventFetch fetch = options.fetch();
+        String endpoint = options.endpoint();
+        Map<String, String> headers = new SandboxHttpEventRequest(POST, options.headers(), "")
+                .withJsonContentType().headers();
+        return event -> {
+            if (fetch == null) {
+                throw new IllegalStateException(
+                        "No fetch implementation is available for the sandbox HTTP event sink.");
+            }
+            SandboxHttpEventResponse response = fetch.fetch(endpoint,
+                    SandboxHttpEventRequest.jsonPost(headers, toJson(event)));
+            if (response == null || !response.ok()) {
+                int status = response == null ? 0 : response.status();
+                String detail = response == null ? "" : response.errorDetail();
+                throw new IllegalStateException(
+                        "Sandbox event HTTP sink failed with status " + status + detail);
+            }
+        };
     }
 
     /** Delivers each event to every child sink, isolating failures like {@code allSettled}. */
@@ -90,7 +127,7 @@ public final class SandboxEventSinks {
                 sandboxError.getClass().getSimpleName(),
                 sandboxError.getMessage() == null ? "" : sandboxError.getMessage(),
                 sandboxError.code().wireValue(),
-                sandboxError.retryable()
+                Boolean.TRUE.equals(sandboxError.retryable())
             );
         }
         return new SandboxEventError(

@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -131,5 +133,36 @@ class ScriptedSandboxSessionTest {
         session.restoreSnapshot(new byte[] {4});
         session.close();
         assertInstanceOf(ScriptedSandboxSession.class, session);
+    }
+
+    @Test
+    void createEditorIsScriptedAndAllowsNull() {
+        var session = new ScriptedSandboxSession(List.of(
+                ScriptedSandboxSession.Step.result("createEditor", null)));
+
+        assertNull(session.createEditor("alice"));
+        assertEquals(List.of("createEditor"), session.calls().stream()
+                .map(ScriptedSandboxSession.Call::method).toList());
+        assertEquals(List.of("alice"), session.calls().get(0).args());
+        session.assertComplete();
+    }
+
+    @Test
+    void viewImageIsScriptedAndRecordsArgs() {
+        var image = new io.agenticbox.types.protocol.ToolOutputImage("png".getBytes(), "image/png");
+        var args = new io.agenticbox.sandbox.session.ViewImageArgs("/workspace/a.png", "bob");
+        var session = new ScriptedSandboxSession(List.of(
+                ScriptedSandboxSession.Step.result("viewImage", image)));
+
+        assertSame(image, session.viewImage(args));
+        assertEquals(List.of(args), session.calls().get(0).args());
+        session.assertComplete();
+    }
+
+    @Test
+    void unscriptedCreateEditorFailsAsUnexpectedCall() {
+        var session = new ScriptedSandboxSession(List.of());
+        assertThrows(UnexpectedSandboxCallException.class, () -> session.createEditor("alice"));
+        assertEquals(1, session.calls().size());
     }
 }

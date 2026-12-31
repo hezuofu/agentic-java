@@ -192,8 +192,10 @@ class SandboxLivePreservedSessionsTest {
 
         assertTrue(result.closedAgentKeys().isEmpty());
         assertTrue(result.closeErrors().containsKey("a"));
-        assertTrue(SandboxLivePreservedSessions.hasRejected(owner));
-        assertTrue(manager.session("a").isPresent());
+        assertTrue(SandboxLivePreservedSessions.hasRejected(owner),
+            "the rejected handle stays registered so a later pass can retry the close");
+        assertTrue(manager.session("a").isEmpty(),
+            "the registry alias is dropped before the close, as the reference does");
     }
 
     @Test
@@ -213,6 +215,46 @@ class SandboxLivePreservedSessionsTest {
         assertEquals(java.util.Set.of("b"), keys.agentKeys());
     }
 
+    @Test
+    void onePreservedSessionSharedByTwoKeysIsClosedOnce() {
+        SandboxRuntimeManager manager = new SandboxRuntimeManager(new FakeClient());
+        StubSession shared = new StubSession("shared");
+        manager.adoptSession("a", "a", shared, true);
+        manager.adoptSession("b", "b", shared, true);
+        Map<String, SerializedSessionEntry> entries = new LinkedHashMap<>();
+        entries.put("a", entry("a", true, false, true));
+        entries.put("b", entry("b", true, false, true));
+        SandboxLivePreservedSessions.remember(owner, state(entries), Map.of("a", shared, "b", shared));
+
+        SandboxRuntimeManager.LivePreservedCloseResult result =
+            manager.closeLivePreservedOwnedSessions(owner, true);
+
+        assertEquals(1, shared.closeCount, "one container shared by two keys is still one close");
+        assertEquals(java.util.Set.of("a", "b"), result.closedAgentKeys());
+        assertTrue(manager.session("a").isEmpty());
+        assertTrue(manager.session("b").isEmpty());
+    }
+
+    @Test
+    void aSharedFailureIsOneCloseErrorEvenWithTwoKeys() {
+        SandboxRuntimeManager manager = new SandboxRuntimeManager(new FakeClient());
+        StubSession failing = new StubSession("failing");
+        failing.failOnClose = true;
+        manager.adoptSession("a", "a", failing, true);
+        manager.adoptSession("b", "b", failing, true);
+        Map<String, SerializedSessionEntry> entries = new LinkedHashMap<>();
+        entries.put("a", entry("a", true, false, true));
+        entries.put("b", entry("b", true, false, true));
+        SandboxLivePreservedSessions.remember(owner, state(entries), Map.of("a", failing, "b", failing));
+
+        SandboxRuntimeManager.LivePreservedCloseResult result =
+            manager.closeLivePreservedOwnedSessions(owner, true);
+
+        assertEquals(1, result.closeErrors().size(),
+            "the reference reports one failure per session, not one per agent key");
+        assertTrue(result.closedAgentKeys().isEmpty());
+    }
+
     private static final class FakeClient implements io.agenticbox.sandbox.client.SandboxClient {
         @Override
         public String backendId() {
@@ -229,6 +271,7 @@ class SandboxLivePreservedSessionsTest {
         private final String id;
         boolean closed;
         boolean failOnClose;
+        int closeCount;
 
         StubSession(String id) {
             this.id = id;
@@ -284,6 +327,7 @@ class SandboxLivePreservedSessionsTest {
                 throw new IllegalStateException("close boom");
             }
             closed = true;
+            closeCount++;
         }
     }
 

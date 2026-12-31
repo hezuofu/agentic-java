@@ -60,7 +60,7 @@ public final class ManifestEntries {
     }
 
     /** Mirrors {@code normalizeRelativePath}: strips leading and trailing slashes. */
-    static String normalize(String path) {
+    public static String normalize(String path) {
         if (path == null) {
             return "";
         }

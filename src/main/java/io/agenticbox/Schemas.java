@@ -6,7 +6,13 @@ import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import java.util.Set;
 
-final class Schemas {
+/**
+ * JSON Schema validation of tool inputs and outputs.
+ *
+ * <p>Public because a caller that invokes a tool outside the run loop must be able to validate
+ * the result against the tool's declared output schema, exactly as the loop does.</p>
+ */
+public final class Schemas {
     private static final SchemaRegistry REGISTRY = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12);
     private static final String DIALECT = "https://json-schema.org/draft/2020-12/schema";
     private static final Set<String> REFERENCES = Set.of("$ref", "$dynamicRef", "$recursiveRef");
@@ -30,7 +36,8 @@ final class Schemas {
         node.forEach(Schemas::checkLocal);
     }
 
-    static void validate(JsonNode schema, JsonNode value, String message) {
+    /** Validates {@code value} against {@code schema}; a null or JSON-null schema accepts anything. */
+    public static void validate(JsonNode schema, JsonNode value, String message) {
         Schema compiled = compile(schema);
         if (compiled != null && !compiled.validate(value).isEmpty()) {
             throw new RunException(RunException.Kind.SCHEMA, message);

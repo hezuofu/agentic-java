@@ -6,6 +6,7 @@ import static io.agenticbox.sandbox.permissions.FileMode.NONE;
 import static io.agenticbox.sandbox.permissions.FileMode.READ;
 import static io.agenticbox.sandbox.permissions.FileMode.WRITE;
 
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -115,6 +116,71 @@ public final class Permissions {
                 | (owner << 6)
                 | (group << 3)
                 | other;
+    }
+
+    /** The normalized record form, omitting a disabled sticky bit. */
+    public PermissionsValue normalized() {
+        return PermissionsValue.of(this);
+    }
+
+    /**
+     * Parses any {@code PermissionsInit} shape: {@code null}, an existing {@link Permissions},
+     * a mode integer, an {@code ls}-style string, or a record-like {@link Map} whose absent
+     * fields fall back to TS defaults (owner 7, group 0, other 0, not a directory, no sticky).
+     *
+     * @throws IllegalArgumentException for an unsupported shape or invalid bits
+     */
+    public static Permissions fromInit(Object init) {
+        if (init == null) return new Permissions();
+        if (init instanceof Permissions permissions) return permissions;
+        if (init instanceof Number mode) return fromMode(mode.intValue());
+        if (init instanceof String text) return fromString(text);
+        if (init instanceof Map<?, ?> map) {
+            Object owner = map.get("owner");
+            Object group = map.get("group");
+            Object other = map.get("other");
+            Object directory = map.get("directory");
+            Object sticky = map.get("sticky");
+            if (sticky != null && !(sticky instanceof Boolean)) {
+                throw new IllegalArgumentException("Permission sticky must be a boolean.");
+            }
+            return new Permissions(
+                    owner == null ? ALL.bits() : asInteger(owner, "owner"),
+                    group == null ? NONE.bits() : asInteger(group, "group"),
+                    other == null ? NONE.bits() : asInteger(other, "other"),
+                    Boolean.TRUE.equals(directory),
+                    Boolean.TRUE.equals(sticky));
+        }
+        throw new IllegalArgumentException(
+                "Permissions must be a mode, a string, a permissions record or Permissions, got "
+                        + init.getClass().getName());
+    }
+
+    /** The {@code normalizePermissions} helper from permissions.ts. */
+    public static PermissionsValue normalize(Object init) {
+        return fromInit(init).normalized();
+    }
+
+    /** The {@code permissionsForSandboxEntry} helper: absent permissions mean the default 0755. */
+    public static Permissions forSandboxEntry(Object init) {
+        return init == null ? DEFAULT_SANDBOX_ENTRY_PERMISSIONS : fromInit(init);
+    }
+
+    private static int asInteger(Object value, String label) {
+        if (value instanceof Number number && number.doubleValue() == number.intValue()) {
+            return number.intValue();
+        }
+        throw new IllegalArgumentException(
+                "Permission " + label + " bits must be an integer from 0 to 7.");
+    }
+
+    /** Shared bit validation, also used by {@link PermissionsValue}. */
+    static int checkBits(int value, String label) {
+        if (value < 0 || value > 0b111) {
+            throw new IllegalArgumentException(
+                    "Permission " + label + " bits must be an integer from 0 to 7.");
+        }
+        return value;
     }
 
     @Override

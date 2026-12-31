@@ -66,4 +66,25 @@ public final class SandboxMembership {
     public static boolean declaresMembers(SandboxGroup group) {
         return group != null && group.users() != null;
     }
+
+    /**
+     * Normalizes whichever entry-group form the caller supplied. Mirrors
+     * {@code normalizeEntryGroup}, which dispatches on {@code 'users' in group}.
+     *
+     * <p>Java has no structural {@code in} check, so the runtime type decides: a {@link SandboxGroup}
+     * is a group, a {@link SandboxUser} or a bare name is a user.</p>
+     */
+    public static Object normalizeEntryGroup(Object group) {
+        if (group instanceof SandboxGroup sandboxGroup) {
+            return normalizeGroup(sandboxGroup);
+        }
+        if (group instanceof SandboxUser user) {
+            return normalizeUser(user);
+        }
+        if (group instanceof String name) {
+            return normalizeUser(name);
+        }
+        throw new IllegalArgumentException(
+                "Sandbox entry group must be a user name, a user, or a group.");
+    }
 }

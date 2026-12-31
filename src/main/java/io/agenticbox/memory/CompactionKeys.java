@@ -38,7 +38,7 @@ public final class CompactionKeys {
     /** Canonical JSON string for a session item (type + identity + data). */
     public static String canonicalKey(Model.Item item) {
         ObjectNode node = MAPPER.createObjectNode();
-        node.put("type", kindToType(item.kind()));
+        node.put("type", kindToType(item));
         if (item.id() != null) {
             node.put("id", item.id());
         }
@@ -72,13 +72,18 @@ public final class CompactionKeys {
         return value.deepCopy();
     }
 
-    private static String kindToType(Model.Kind kind) {
-        return switch (kind) {
+    private static String kindToType(Model.Item item) {
+        return switch (item.kind()) {
             case SYSTEM -> "system";
             case USER -> "user";
             case ASSISTANT -> "assistant";
             case TOOL_CALL -> "function_call";
             case TOOL_RESULT -> "function_call_output";
+            // A bridged protocol item stands for itself, so the key uses its own discriminator.
+            case OTHER -> {
+                JsonNode data = item.data();
+                yield data != null && data.isObject() ? data.path("type").asText("unknown") : "unknown";
+            }
         };
     }
 }

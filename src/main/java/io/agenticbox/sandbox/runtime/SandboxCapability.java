@@ -16,4 +16,12 @@ public interface SandboxCapability {
     default boolean isMemory() {
         return false;
     }
+
+    /**
+     * The capability this adapter wraps, or {@code null} for a hand-written implementation.
+     * {@link SandboxCapabilities#of} provides the adapter used by the runtime.
+     */
+    default io.agenticbox.sandbox.capabilities.Capability capability() {
+        return null;
+    }
 }

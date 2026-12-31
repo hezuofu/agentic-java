@@ -1,7 +1,7 @@
 package io.agenticbox.sandbox.snapshot;
 
 /** A snapshot spec that disables snapshotting. Mirrors {@code NoopSnapshotSpec}. */
-public final class NoopSnapshotSpec implements SnapshotSpec {
+public final class NoopSnapshotSpec implements LocalSandboxSnapshotSpec {
     private static final NoopSnapshotSpec INSTANCE = new NoopSnapshotSpec();
 
     private NoopSnapshotSpec() {}

@@ -11,6 +11,7 @@ import io.agenticbox.sandbox.entries.TypedMount;
 import io.agenticbox.sandbox.pathgrants.PathGrants;
 import io.agenticbox.sandbox.pathgrants.SandboxPathGrant;
 import io.agenticbox.sandbox.pathgrants.SandboxPathGrantInit;
+import io.agenticbox.sandbox.shared.RemoteMountCommandAllowlist;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -62,7 +63,32 @@ public final class Manifest {
     }
 
     public static Manifest create() {
-        return new Manifest(DEFAULT_VERSION, DEFAULT_ROOT, Map.of(), Map.of(), List.of(), List.of(), List.of(), List.of());
+        // The reference's `new Manifest()` carries the stock remote-mount command allowlist, not an
+        // empty one; an empty list means "no command may touch a remote mount".
+        return new Manifest(DEFAULT_VERSION, DEFAULT_ROOT, Map.of(), Map.of(), List.of(), List.of(),
+                List.of(), RemoteMountCommandAllowlist.DEFAULT);
+    }
+
+    /**
+     * Starts a builder that carries every field of this manifest, including the
+     * in-container mount credential exposure policy. Lets callers derive a modified
+     * manifest without rebuilding it field by field.
+     */
+    public Builder toBuilder() {
+        Builder builder = new Builder()
+                .version(version)
+                .root(root)
+                .entries(new LinkedHashMap<>(entries))
+                .environment(new LinkedHashMap<>(environment))
+                .users(users)
+                .groups(groups)
+                .remoteMountCommandAllowlist(remoteMountCommandAllowlist)
+                .mountCredentialExposurePolicy(inContainerMountCredentialExposurePolicy());
+        List<SandboxPathGrantInit> grants = new ArrayList<>();
+        for (SandboxPathGrant grant : extraPathGrants) {
+            grants.add(SandboxPathGrantInit.from(grant));
+        }
+        return builder.extraPathGrants(grants);
     }
 
     public int version() {
@@ -95,6 +121,25 @@ public final class Manifest {
 
     public List<String> remoteMountCommandAllowlist() {
         return remoteMountCommandAllowlist;
+    }
+
+    /**
+     * Whether this manifest carries nothing but defaults: default version and root, no entries,
+     * environment, users, groups or extra path grants, and the stock remote-mount command allowlist.
+     * Mirrors {@code isDefaultManifest} in {@code runtime/manager.ts}.
+     *
+     * <p>The check exists because handing a truly default manifest to a client's {@code create} can
+     * override that provider's natural root defaults, so the manager passes {@code null} instead.</p>
+     */
+    public boolean isDefault() {
+        return version == DEFAULT_VERSION
+            && DEFAULT_ROOT.equals(root)
+            && entries.isEmpty()
+            && environment.isEmpty()
+            && users.isEmpty()
+            && groups.isEmpty()
+            && extraPathGrants.isEmpty()
+            && RemoteMountCommandAllowlist.isDefault(remoteMountCommandAllowlist);
     }
 
     /**
@@ -155,6 +200,29 @@ public final class Manifest {
             target.addAll(paths);
         }
         return this;
+    }
+
+    /**
+     * Unions the exposure policies of {@code sources} onto this manifest, mirroring
+     * {@code copyManifestMountCredentialExposurePolicy(target, ...sources)}. With an empty
+     * union the manifest's policy is left untouched (TS likewise skips the write).
+     */
+    public Manifest copyInContainerMountCredentialExposurePolicy(List<Manifest> sources) {
+        Map<String, Set<String>> union = new LinkedHashMap<>();
+        for (Manifest source : sources == null ? List.<Manifest>of() : sources) {
+            if (source == null) {
+                continue;
+            }
+            for (Map.Entry<String, Set<String>> entry
+                    : source.inContainerMountCredentialExposurePolicy().entrySet()) {
+                union.computeIfAbsent(entry.getKey(), key -> new LinkedHashSet<>())
+                        .addAll(entry.getValue());
+            }
+        }
+        if (union.isEmpty()) {
+            return this;
+        }
+        return replaceInContainerMountCredentialExposurePolicy(union);
     }
 
     /** Acknowledges mount-scoped credential exposure for an exact mount path. */
@@ -275,7 +343,9 @@ public final class Manifest {
         private List<SandboxUser> users = new ArrayList<>();
         private List<SandboxGroup> groups = new ArrayList<>();
         private List<SandboxPathGrantInit> extraPathGrants = new ArrayList<>();
-        private List<String> remoteMountCommandAllowlist = new ArrayList<>();
+        private List<String> remoteMountCommandAllowlist =
+                new ArrayList<>(RemoteMountCommandAllowlist.DEFAULT);
+        private Map<String, Set<String>> mountCredentialExposurePolicy = new LinkedHashMap<>();
 
         public Builder version(int version) {
             this.version = version;
@@ -337,6 +407,17 @@ public final class Manifest {
             return this;
         }
 
+        /**
+         * Sets the in-container mount credential exposure policy the built manifest starts
+         * with. Mirrors {@code replaceManifestMountCredentialExposurePolicy}.
+         */
+        public Builder mountCredentialExposurePolicy(Map<String, Set<String>> policy) {
+            this.mountCredentialExposurePolicy = policy == null
+                    ? new LinkedHashMap<>()
+                    : new LinkedHashMap<>(policy);
+            return this;
+        }
+
         public Manifest build() {
             if (hasBackslashPathSeparator(root)) {
                 throw new IllegalArgumentException("Sandbox workspace root must use POSIX path separators.");
@@ -367,6 +448,9 @@ public final class Manifest {
                     List.copyOf(groups),
                     List.copyOf(grants),
                     List.copyOf(remoteMountCommandAllowlist));
+            if (!mountCredentialExposurePolicy.isEmpty()) {
+                manifest.replaceInContainerMountCredentialExposurePolicy(mountCredentialExposurePolicy);
+            }
             return manifest;
         }
 

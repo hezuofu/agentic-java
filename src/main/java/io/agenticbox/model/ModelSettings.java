@@ -3,6 +3,7 @@ package io.agenticbox.model;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.Map;
 import io.agenticbox.error.UserError;
 import java.util.List;
 
@@ -42,6 +43,72 @@ public final class ModelSettings {
     private final JsonNode providerData;
     private final ModelRetrySettings retry;
     private final Boolean preserveRawUsage;
+
+    /**
+     * Builds settings from an untyped map, the shape memory config accepts for
+     * {@code phaseOneModelSettings}/{@code phaseTwoModelSettings}.
+     *
+     * <p>Unknown keys are ignored, matching how the reference treats extra {@code ModelSettings}
+     * fields it does not read; recognised values are coerced from numbers, booleans, strings and
+     * nested maps.</p>
+     */
+    public static ModelSettings fromMap(Map<String, Object> values) {
+        if (values == null || values.isEmpty()) {
+            return defaults();
+        }
+        Builder builder = builder();
+        builder.timeoutMs(longValue(values.get("timeoutMs")));
+        builder.temperature(doubleValue(values.get("temperature")));
+        builder.topP(doubleValue(values.get("topP")));
+        builder.frequencyPenalty(doubleValue(values.get("frequencyPenalty")));
+        builder.presencePenalty(doubleValue(values.get("presencePenalty")));
+        builder.toolChoice(stringValue(values.get("toolChoice")));
+        builder.parallelToolCalls(booleanValue(values.get("parallelToolCalls")));
+        builder.truncation(stringValue(values.get("truncation")));
+        builder.maxTokens(intValue(values.get("maxTokens")));
+        builder.store(booleanValue(values.get("store")));
+        builder.promptCacheRetention(stringValue(values.get("promptCacheRetention")));
+        builder.promptCacheOptions(jsonValue(values.get("promptCacheOptions")));
+        builder.contextManagement(jsonValue(values.get("contextManagement")));
+        builder.reasoning(jsonValue(values.get("reasoning")));
+        builder.text(jsonValue(values.get("text")));
+        builder.providerData(jsonValue(values.get("providerData")));
+        builder.preserveRawUsage(booleanValue(values.get("preserveRawUsage")));
+        return builder.build();
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper MAPPER =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
+    private static Long longValue(Object value) {
+        return value instanceof Number number ? number.longValue() : null;
+    }
+
+    private static Integer intValue(Object value) {
+        return value instanceof Number number ? number.intValue() : null;
+    }
+
+    private static Double doubleValue(Object value) {
+        return value instanceof Number number ? number.doubleValue() : null;
+    }
+
+    private static Boolean booleanValue(Object value) {
+        return value instanceof Boolean flag ? flag : null;
+    }
+
+    private static String stringValue(Object value) {
+        return value instanceof String text && !text.isEmpty() ? text : null;
+    }
+
+    private static JsonNode jsonValue(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof JsonNode node) {
+            return node;
+        }
+        return MAPPER.valueToTree(value);
+    }
 
     private ModelSettings(Builder b) {
         this.timeoutMs = b.timeoutMs;

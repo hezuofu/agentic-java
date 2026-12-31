@@ -146,10 +146,18 @@ public class BatchTraceProcessor implements TracingProcessor {
     public void shutdown(long timeoutMillis) {
         long deadline = timeoutMillis > 0 ? System.currentTimeMillis() + timeoutMillis : Long.MAX_VALUE;
         while (true) {
+            boolean drainNow;
             synchronized (lock) {
                 if (buffer.isEmpty() && !exportInProgress) {
                     break;
                 }
+                // The reference drives the buffer out itself while shutting down. Waiting for the
+                // periodic scheduler is not enough: it may already be stopped, which would leave
+                // the buffer permanently non-empty and this loop would never finish.
+                drainNow = !exportInProgress && !buffer.isEmpty();
+            }
+            if (drainNow) {
+                exportBatches(true);
             }
             if (System.currentTimeMillis() >= deadline) {
                 break;

@@ -78,9 +78,38 @@ public sealed interface SpanData permits SpanData.AgentSpanData, SpanData.TaskSp
     // Span payloads
     // ------------------------------------------------------------------
 
-    /** Mirrors {@code AgentSpanData}. */
-    record AgentSpanData(String name, List<String> handoffs, List<String> tools, String output_type)
-            implements SpanData {
+    /**
+     * Mirrors {@code AgentSpanData}. Deliberately mutable: the run loop refreshes
+     * {@code handoffs}/{@code tools} on an already started agent span when the
+     * agent's tool or handoff set changes, which the reference does in place.
+     */
+    final class AgentSpanData implements SpanData {
+        private final String name;
+        private List<String> handoffs;
+        private List<String> tools;
+        private final String output_type;
+
+    public AgentSpanData(String name, List<String> handoffs, List<String> tools, String output_type) {
+            this.name = name;
+            this.handoffs = handoffs;
+            this.tools = tools;
+            this.output_type = output_type;
+        }
+
+        public String name() { return name; }
+
+        public List<String> handoffs() { return handoffs; }
+
+        public List<String> tools() { return tools; }
+
+        public String output_type() { return output_type; }
+
+        /** Replaces the exported handoff names; the reference assigns this field directly. */
+        public void handoffs(List<String> value) { this.handoffs = value; }
+
+        /** Replaces the exported tool names; the reference assigns this field directly. */
+        public void tools(List<String> value) { this.tools = value; }
+
         @Override public String type() { return "agent"; }
 
         @Override public ObjectNode toJson() {
@@ -94,8 +123,25 @@ public sealed interface SpanData permits SpanData.AgentSpanData, SpanData.TaskSp
         }
     }
 
-    /** Mirrors {@code TaskSpanData}. */
-    record TaskSpanData(String name, TaskUsageData usage) implements SpanData {
+    /**
+     * Mirrors {@code TaskSpanData}. Mutable so {@code finishRunnerSpan} can attach
+     * the usage the runner accumulated while the span was open.
+     */
+    final class TaskSpanData implements SpanData {
+        private final String name;
+        private TaskUsageData usage;
+
+    public TaskSpanData(String name, TaskUsageData usage) {
+            this.name = name;
+            this.usage = usage;
+        }
+
+        public String name() { return name; }
+
+        public TaskUsageData usage() { return usage; }
+
+        public void usage(TaskUsageData value) { this.usage = value; }
+
         @Override public String type() { return "task"; }
 
         @Override public ObjectNode toJson() {
@@ -107,8 +153,29 @@ public sealed interface SpanData permits SpanData.AgentSpanData, SpanData.TaskSp
         }
     }
 
-    /** Mirrors {@code TurnSpanData}. */
-    record TurnSpanData(int turn, String agent_name, TurnUsageData usage) implements SpanData {
+    /**
+     * Mirrors {@code TurnSpanData}. Mutable so {@code finishRunnerSpan} can attach
+     * the usage the runner accumulated while the turn was open.
+     */
+    final class TurnSpanData implements SpanData {
+        private final int turn;
+        private final String agent_name;
+        private TurnUsageData usage;
+
+    public TurnSpanData(int turn, String agent_name, TurnUsageData usage) {
+            this.turn = turn;
+            this.agent_name = agent_name;
+            this.usage = usage;
+        }
+
+        public int turn() { return turn; }
+
+        public String agent_name() { return agent_name; }
+
+        public TurnUsageData usage() { return usage; }
+
+        public void usage(TurnUsageData value) { this.usage = value; }
+
         @Override public String type() { return "turn"; }
 
         @Override public ObjectNode toJson() {
@@ -121,9 +188,57 @@ public sealed interface SpanData permits SpanData.AgentSpanData, SpanData.TaskSp
         }
     }
 
-    /** Mirrors {@code FunctionSpanData}. */
-    record FunctionSpanData(String name, String input, String output, String mcp_data)
-            implements SpanData {
+    /**
+     * Mirrors {@code FunctionSpanData}. Mutable because the runner only learns the tool's input
+     * and output while the span is open, and the reference assigns both fields in place.
+     */
+    final class FunctionSpanData implements SpanData {
+        private final String name;
+        private String input;
+        private String output;
+        private String mcp_data;
+
+        public FunctionSpanData(String name, String input, String output, String mcp_data) {
+            this.name = name;
+            this.input = input;
+            this.output = output;
+            this.mcp_data = mcp_data;
+        }
+
+        public String name() { return name; }
+
+        public String input() { return input; }
+
+        public String output() { return output; }
+
+        public String mcp_data() { return mcp_data; }
+
+        /** Records the arguments the model sent, once sensitive tool data is allowed through. */
+        public void input(String value) { this.input = value; }
+
+        /** Records what the tool returned, once sensitive tool data is allowed through. */
+        public void output(String value) { this.output = value; }
+
+        /**
+         * Records the MCP provenance as JSON text. The reference assigns an object here even
+         * though its declared type is a string, so the serializer re-parses stored text and
+         * emits an object; plain server names still emit as strings.
+         */
+        public void mcp_data(String value) { this.mcp_data = value; }
+
+        /** Parses {@code text} as JSON when it is an object or array, otherwise keeps it as text. */
+        private static JsonNode jsonOrText(String text) {
+            String trimmed = text.trim();
+            if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+                try {
+                    return TracingJson.MAPPER.readTree(trimmed);
+                } catch (Exception ignored) {
+                    // Not valid JSON after all; fall through to the textual form.
+                }
+            }
+            return TracingJson.MAPPER.getNodeFactory().textNode(text);
+        }
+
         @Override public String type() { return "function"; }
 
         @Override public ObjectNode toJson() {
@@ -132,7 +247,7 @@ public sealed interface SpanData permits SpanData.AgentSpanData, SpanData.TaskSp
             node.put("name", name);
             node.put("input", input);
             node.put("output", output);
-            TracingJson.putIfNotNull(node, "mcp_data", mcp_data == null ? null : TracingJson.tree(mcp_data));
+            TracingJson.putIfNotNull(node, "mcp_data", mcp_data == null ? null : jsonOrText(mcp_data));
             return node;
         }
     }

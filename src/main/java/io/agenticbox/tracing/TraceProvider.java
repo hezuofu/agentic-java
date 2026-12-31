@@ -37,6 +37,14 @@ public class TraceProvider {
         };
     }
 
+    /**
+     * The dispatcher this provider installs on the traces and spans it creates. Restored objects
+     * must report to it as well, otherwise their lifecycle events bypass the registered processors.
+     */
+    public TracingProcessor processor() {
+        return multiProcessor;
+    }
+
     public void registerProcessor(TracingProcessor processor) {
         multiProcessor.addTraceProcessor(processor);
     }

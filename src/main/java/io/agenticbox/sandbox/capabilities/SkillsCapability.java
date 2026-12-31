@@ -24,14 +24,15 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Skills capability. Mirrors {@code SkillsCapability} in {@code sandbox/capabilities/skills.ts} for
- * everything that does not need a live session: validation, manifest materialization, index
- * derivation, instructions rendering and lazy skill matching.
+ * Skills capability. Mirrors {@code SkillsCapability} in {@code sandbox/capabilities/skills.ts}:
+ * validation, manifest materialization, index derivation, instructions rendering, the runtime
+ * {@code SKILL.md} probe over a bound session, and the lazy {@code load_skill} tool.
  *
- * <p>Not ported yet: the {@code load_skill} tool and the runtime metadata probe that lists
- * {@code SKILL.md} files through a live session. Both need a session-bound tool model, so the
- * capability currently resolves metadata from declared skills, the configured index, or the manifest
- * entry tree.
+ * <p>{@code load_skill} is contributed only for {@code lazyFrom} sources, and staging needs a
+ * session that implements {@link io.agenticbox.sandbox.session.SandboxEntryMaterializer}; a backend
+ * without it fails loudly at assembly time instead of silently pretending the skill loaded. The tool
+ * resolves its manifest lazily, because the manifest is rewritten during assembly and the capability
+ * outlives that step.
  */
 public class SkillsCapability extends Capability {
     public static final String DEFAULT_SKILLS_PATH = ".agents";
@@ -91,6 +92,8 @@ public class SkillsCapability extends Capability {
     private final LocalDirLazySkillSource lazyFrom;
     private final List<SkillIndexEntry> index;
     private final String skillsPath;
+    /** Manifest seen by {@link #processManifest}, needed to resolve lazy skills inside the tool. */
+    private Manifest activeManifest;
 
     public SkillsCapability(List<SkillDescriptor> skills, Entry from,
                             LocalDirLazySkillSource lazyFrom, List<SkillIndexEntry> index,
@@ -104,9 +107,21 @@ public class SkillsCapability extends Capability {
         validate();
     }
 
+    /** Builds from the TS-shaped {@link SkillsArgs} record; the direct analogue of {@code skills()}. */
+    public SkillsCapability(SkillsArgs args) {
+        this(args == null ? null : args.skills(), args == null ? null : args.from(),
+            args == null ? null : args.lazyFrom(), args == null ? null : args.index(),
+            args == null ? null : args.skillsPath());
+    }
+
     /** Declares skills inline; the shorthand the TS {@code skills()} factory supports. */
     public static SkillsCapability of(List<SkillDescriptor> skills) {
         return new SkillsCapability(skills, null, null, null, DEFAULT_SKILLS_PATH);
+    }
+
+    /** The TypeScript {@code skills(args)} factory. */
+    public static SkillsCapability skills(SkillsArgs args) {
+        return new SkillsCapability(args);
     }
 
     /** Points at a directory that already contains the skill tree. */
@@ -203,7 +218,7 @@ public class SkillsCapability extends Capability {
                     "skills lazyFrom path overlaps existing manifest entries: "
                         + String.join(", ", overlaps));
             }
-            return manifest;
+            return remember(manifest);
         }
 
         if (from != null) {
@@ -216,7 +231,7 @@ public class SkillsCapability extends Capability {
                     "skills path overlaps existing manifest entries: " + overlap);
             }
             entries.put(skillsPath, from);
-            return rebuild(manifest, entries);
+            return remember(rebuild(manifest, entries));
         }
 
         for (SkillDescriptor skill : skills) {
@@ -232,7 +247,18 @@ public class SkillsCapability extends Capability {
             entries.put(skillPath, renderSkillDescriptor(skill));
             existingPaths.add(skillPath);
         }
-        return rebuild(manifest, entries);
+        return remember(rebuild(manifest, entries));
+    }
+
+    private Manifest remember(Manifest manifest) {
+        this.activeManifest = manifest;
+        return manifest;
+    }
+
+    /** Configuration copy: bindings and the remembered manifest stay behind. */
+    @Override
+    public Capability copy() {
+        return new SkillsCapability(skills, from, lazyFrom, index, skillsPath);
     }
 
     private static Manifest rebuild(Manifest manifest, Map<String, Entry> entries) {
@@ -517,11 +543,52 @@ public class SkillsCapability extends Capability {
      * The {@code load_skill} tool for lazy sources. Only declared in lazy mode, like TS: when skills
      * are materialized up front there is nothing to load.
      */
+    /**
+     * Contributes {@code load_skill} only for lazy sources, exactly like TS: when skills are
+     * materialized up front there is nothing to load. The session must be able to stage entries,
+     * which is checked here so a misconfigured backend fails at assembly time.
+     */
+    @Override
+    public List<Object> tools() {
+        if (lazyFrom == null) {
+            return List.of();
+        }
+        SandboxSession session = requireBoundSession();
+        if (!(session instanceof SandboxEntryMaterializer)) {
+            throw new SandboxSkillsConfigError(
+                "Skills sandbox sessions must provide pathExists() and materializeEntry().");
+        }
+        return List.of(loadSkillTool());
+    }
+
     public Agent.Tool loadSkillTool(Manifest manifest) {
         if (lazyFrom == null) {
             throw new SandboxSkillsConfigError(
                 "skills capability declares load_skill only for lazyFrom sources.");
         }
+        return buildLoadSkillTool(() -> manifest);
+    }
+
+    /**
+     * {@code load_skill} bound to the manifest remembered by {@link #processManifest}. Resolving the
+     * manifest lazily keeps the tool usable after the manifest is rewritten during assembly.
+     */
+    public Agent.Tool loadSkillTool() {
+        if (lazyFrom == null) {
+            throw new SandboxSkillsConfigError(
+                "skills capability declares load_skill only for lazyFrom sources.");
+        }
+        return buildLoadSkillTool(() -> {
+            Manifest bound = activeManifest;
+            if (bound == null) {
+                throw new SandboxSkillsConfigError(
+                    "skills load_skill needs the manifest: call processManifest() first.");
+            }
+            return bound;
+        });
+    }
+
+    private Agent.Tool buildLoadSkillTool(java.util.function.Supplier<Manifest> manifestSupplier) {
         SandboxSession session = requireBoundSession();
         java.util.Map<String, Object> skillNameProperty = new java.util.LinkedHashMap<>();
         skillNameProperty.put("type", "string");
@@ -544,7 +611,7 @@ public class SkillsCapability extends Capability {
             if (skillName.isEmpty()) {
                 throw new SandboxSkillsConfigError("load_skill requires a non-empty skill_name.");
             }
-            StageResult staged = stageLazySkill(skillName, manifest, session);
+            StageResult staged = stageLazySkill(skillName, manifestSupplier.get(), session);
             return Agent.json(java.util.Map.of(
                 "status", staged.status(),
                 "skill_name", staged.skillName(),

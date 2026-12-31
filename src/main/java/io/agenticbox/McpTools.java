@@ -362,6 +362,7 @@ public final class McpTools {
         }
         return new Agent.Tool(spec, (context, arguments) -> {
             context.cancellation().check();
+            recordServerOnCurrentSpan(server.name());
             Map<String, Object> invocationArguments = JSON.convertValue(arguments, ARGUMENTS);
             Map<String, Object> meta = null;
             if (server.toolMetaResolver() != null) {
@@ -378,6 +379,24 @@ public final class McpTools {
                     server.useStructuredContent());
         }, effectiveApproval, inputGuard, outputGuard, null,
                 serverToolOptions(server, discovery, rawDefinition));
+    }
+
+    /**
+     * Stamps the enclosing function span with the server the MCP tool came from, mirroring
+     * {@code mcp.ts} writing {@code spanData['mcp_data'] = { server }} while the call runs.
+     * Written unconditionally: the server name is already the redacted external form, so it
+     * carries no credentials and no tool arguments. Silent when no function span is open.
+     */
+    static void recordServerOnCurrentSpan(String serverName) {
+        if (serverName == null) return;
+        io.agenticbox.tracing.Span<?> span = io.agenticbox.tracing.TracingContext.getCurrentSpan();
+        if (span == null
+                || !(span.spanData() instanceof io.agenticbox.tracing.SpanData.FunctionSpanData function)) {
+            return;
+        }
+        ObjectNode data = io.agenticbox.tracing.TracingJson.obj();
+        data.put("server", MCPToolNames.externalServerName(serverName));
+        function.mcp_data(data.toString());
     }
 
     private static Agent.ToolOptions serverToolOptions(

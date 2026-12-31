@@ -4,6 +4,7 @@ import io.agenticbox.sandbox.session.ExecCommandArgs;
 import io.agenticbox.sandbox.session.SandboxDirectoryEntry;
 import io.agenticbox.sandbox.session.SandboxExecResult;
 import io.agenticbox.sandbox.session.SandboxSession;
+import io.agenticbox.sandbox.session.ViewImageArgs;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -96,6 +97,15 @@ public final class ScriptedSandboxSession implements SandboxSession {
         this.steps = new ArrayDeque<>(steps == null ? List.of() : steps);
     }
 
+    /** Mirrors {@code scriptedSandboxSession(...)}: builds a session from the given steps. */
+    public static ScriptedSandboxSession scriptedSandboxSession(List<Step> steps) {
+        return new ScriptedSandboxSession(steps);
+    }
+
+    public static ScriptedSandboxSession scriptedSandboxSession(Step... steps) {
+        return new ScriptedSandboxSession(List.of(steps));
+    }
+
     /** All calls recorded so far, in invocation order. */
     public List<Call> calls() {
         return List.copyOf(calls);
@@ -159,6 +169,18 @@ public final class ScriptedSandboxSession implements SandboxSession {
     }
 
     @Override
+    public io.agenticbox.tools.hosted.Editor createEditor(String runAs) {
+        return asNullable(invoke("createEditor", List.of(runAs == null ? "" : runAs)),
+                io.agenticbox.tools.hosted.Editor.class);
+    }
+
+    @Override
+    public io.agenticbox.types.protocol.ToolOutputImage viewImage(ViewImageArgs args) {
+        return asNullable(invoke("viewImage", List.of(args)),
+                io.agenticbox.types.protocol.ToolOutputImage.class);
+    }
+
+    @Override
     public void close() {
         invoke("close", List.of());
     }
@@ -188,6 +210,11 @@ public final class ScriptedSandboxSession implements SandboxSession {
                     "Scripted sandbox step for " + method + " must define exactly one of result, respond, or error.");
         }
         return step.result;
+    }
+
+    /** Like {@link #as} but allows a scripted {@code null} (a backend that cannot do the call). */
+    private static <T> T asNullable(Object value, Class<T> type) {
+        return value == null ? null : as(value, type);
     }
 
     private static <T> T as(Object value, Class<T> type) {

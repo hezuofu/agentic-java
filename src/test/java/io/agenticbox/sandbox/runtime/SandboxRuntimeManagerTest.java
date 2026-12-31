@@ -379,8 +379,12 @@ class SandboxRuntimeManagerTest {
         assertTrue(plan.deferredError().getMessage().contains("persisted"));
         assertEquals(SandboxCleanupPlan.SnapshotRetention.DELETE, plan.snapshotRetention());
 
-        manager.executeCleanupPlan(plan);
-        assertTrue(session.closed);
+        // The deferred failure is raised after the plan ran, exactly like the reference.
+        io.agenticbox.sandbox.error.SandboxLifecycleError raised =
+            assertThrows(io.agenticbox.sandbox.error.SandboxLifecycleError.class,
+                () -> manager.executeCleanupPlan(plan));
+        assertTrue(raised.getMessage().contains("persisted"));
+        assertTrue(session.closed, "the plan still ran before the failure was reported");
     }
 
     @Test
@@ -394,7 +398,9 @@ class SandboxRuntimeManagerTest {
         assertEquals(Set.of("a"), result.closedAgentKeys());
         assertTrue(result.hasCloseErrors());
         assertTrue(result.closeErrors().get("b").getMessage().contains("boom"));
-        assertTrue(manager.session("b").isEmpty());
+        // A session whose close failed may still be live, so its record survives: dropping it would
+        // lose the only handle that could close it later.
+        assertTrue(manager.session("b").isPresent());
         assertTrue(manager.agentKeys().isEmpty());
     }
 

@@ -1,6 +1,7 @@
 package io.agenticbox.sandbox.mount;
 
 import io.agenticbox.error.UserError;
+import io.agenticbox.sandbox.manifest.Environment;
 import io.agenticbox.sandbox.manifest.Manifest;
 import io.agenticbox.sandbox.pathgrants.SandboxPathGrant;
 import java.util.ArrayList;
@@ -114,6 +115,27 @@ public final class PathGrantRebind {
             }
         }
         return new Result(rebound, unresolved);
+    }
+
+    /**
+     * Rebuilds {@code manifest} with a different environment, keeping every other component and the
+     * trusted-rebind provenance. Mirrors the reference's "replace {@code manifest.environment} with
+     * the trusted manifest's own values" step in {@code prepareExplicitSessionStateForResume}, where
+     * the environment entries are kept as written (references stay references) rather than resolved.
+     */
+    public static Manifest withEnvironment(Manifest manifest, Map<String, Environment> environment) {
+        Manifest rebuilt = Manifest.builder()
+            .version(manifest.version())
+            .root(manifest.root())
+            .entries(manifest.entries())
+            .environment(environment)
+            .users(manifest.users())
+            .groups(manifest.groups())
+            .extraPathGrants(LiveMountAuthority.grantsAsInits(manifest.extraPathGrants()))
+            .remoteMountCommandAllowlist(manifest.remoteMountCommandAllowlist())
+            .build();
+        LiveMountAuthority.copyTrustedMountCredentialRebindProvenance(rebuilt, manifest);
+        return rebuilt;
     }
 
     /**

@@ -150,7 +150,7 @@ public final class ToolInvocationFingerprint {
     // ---------------------------------------------------------------------
 
     /** Mirrors {@code getCanonicalToolCaller}: program callers keep their id, all others are direct. */
-    static Object getCanonicalToolCaller(JsonNode toolCall) {
+    public static Object getCanonicalToolCaller(JsonNode toolCall) {
         if (toolCall != null && toolCall.isObject() && toolCall.has("caller")) {
             JsonNode caller = toolCall.get("caller");
             if (caller != null && caller.isObject()) {
@@ -188,8 +188,17 @@ public final class ToolInvocationFingerprint {
         return toolName;
     }
 
+    /**
+     * True when the call carries a hosted MCP approval request identity. Mirrors
+     * {@code getHostedMcpApprovalRequestIdentity(toolCall) !== undefined} as used by
+     * {@code runContext.ts} when it picks between hosted and tool-wide sticky records.
+     */
+    public static boolean hasHostedMcpApprovalRequestIdentity(JsonNode toolCall) {
+        return getHostedMcpApprovalRequestIdentity(toolCall) != null;
+    }
+
     /** Mirrors {@code getHostedMcpApprovalToolName}: bind the identity state key when available. */
-    static String getHostedMcpApprovalToolName(String toolName, JsonNode toolCall) {
+    public static String getHostedMcpApprovalToolName(String toolName, JsonNode toolCall) {
         HostedMcpApprovalRequestIdentity identity = getHostedMcpApprovalRequestIdentity(toolCall);
         if (identity != null) {
             String stateKey = getHostedMcpApprovalStateKey(identity);

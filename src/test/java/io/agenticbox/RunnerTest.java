@@ -200,8 +200,10 @@ class RunnerTest {
         ((ObjectNode) result.finalOutput()).remove("title");
         assertEquals("Episode one", result.finalOutput().get("title").asText());
         var bad = Agent.builder("writer").outputSchema(schema).model(req -> text("not structured")).build();
-        assertEquals(RunException.Kind.SCHEMA, assertThrows(RunException.class,
-                () -> new Runner(List.of(bad)).run("writer", "write")).kind());
+        // A rejected final output is a model-behavior failure, which is the error class the
+        // reference hands to run error handlers.
+        assertThrows(io.agenticbox.error.ModelBehaviorException.class,
+                () -> new Runner(List.of(bad)).run("writer", "write"));
     }
 
     @Test void nextTurnReadsCommittedHistory() {

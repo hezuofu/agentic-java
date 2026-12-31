@@ -95,11 +95,12 @@ public final class MountCredentialFields {
             }
         }
         Object config = entry.get("config");
-        if (config instanceof Map<?, ?> configMap && !configMap.isEmpty()) {
-            String type = stringOf(entry.get("type"));
-            if ("mount".equals(type) && fieldContainsCredentials("config", config)) {
-                configured.add("config");
-            }
+        if (config instanceof Map<?, ?> configMap && !configMap.isEmpty()
+            && MountAuthorityAnalyzer.mountRecordHasOpaqueConfig(entry)
+            && fieldContainsCredentials("config", config)) {
+            // 与 TS 的 mountConfigContainsOpaqueFields 一致：`type: mount` 的非空 config 一律算凭据；
+            // 类型化挂载只有在 config 出现 provider 拓扑之外的字段时才算（拓扑内的字段是 SDK 自有的）。
+            configured.add("config");
         }
         if ("s3_files_mount".equals(stringOf(entry.get("type")))) {
             for (String field : List.of("extraOptions", "config.extraOptions")) {
@@ -175,6 +176,34 @@ public final class MountCredentialFields {
             current = ((Map<String, Object>) map).get(segment);
         }
         return current;
+    }
+
+    /**
+     * Deep mutable copy: nested maps become {@link LinkedHashMap}s and lists become
+     * {@link java.util.ArrayList}s. Persisted records arrive from Jackson (mutable) or from callers and
+     * fixtures that may hand over {@code Map.of(...)}; redaction deletes keys in place, so it needs a
+     * writable tree either way.
+     */
+    public static Map<String, Object> mutableCopy(Map<?, ?> map) {
+        Map<String, Object> copy = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> item : map.entrySet()) {
+            copy.put(String.valueOf(item.getKey()), mutableValue(item.getValue()));
+        }
+        return copy;
+    }
+
+    private static Object mutableValue(Object value) {
+        if (value instanceof Map<?, ?> nested) {
+            return mutableCopy(nested);
+        }
+        if (value instanceof List<?> items) {
+            List<Object> copy = new ArrayList<>(items.size());
+            for (Object item : items) {
+                copy.add(mutableValue(item));
+            }
+            return copy;
+        }
+        return value;
     }
 
     @SuppressWarnings("unchecked")

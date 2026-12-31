@@ -33,9 +33,32 @@ public sealed interface PendingSessionWrite
         }
     }
 
+    /**
+     * The input view a resumed handoff was accepted with, as {@code handoffInput} records: the original
+     * input plus the items generated under it, kept so a resumed side effect can replay the same input
+     * instead of recomputing it from filtered history.
+     */
+    record HandoffInput(com.fasterxml.jackson.databind.JsonNode originalInput,
+                        List<Model.Item> generatedItems) {
+        public HandoffInput {
+            generatedItems = generatedItems == null ? List.of() : List.copyOf(generatedItems);
+        }
+    }
+
     record Prepared(String sessionId, int alreadyPersistedCount, int persistedItemCount,
                     String reasoningItemIdPolicy, List<Model.Item> beforeItems,
-                    TerminalToolFinalization terminalToolFinalization) implements PendingSessionWrite {
+                    TerminalToolFinalization terminalToolFinalization,
+                    @com.fasterxml.jackson.annotation.JsonInclude(
+                            com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                    HandoffInput handoffInput) implements PendingSessionWrite {
+        /** A prepared write that carries no handoff input. */
+        public Prepared(String sessionId, int alreadyPersistedCount, int persistedItemCount,
+                        String reasoningItemIdPolicy, List<Model.Item> beforeItems,
+                        TerminalToolFinalization terminalToolFinalization) {
+            this(sessionId, alreadyPersistedCount, persistedItemCount, reasoningItemIdPolicy,
+                    beforeItems, terminalToolFinalization, null);
+        }
+
         public Prepared {
             sessionId = Objects.requireNonNull(sessionId);
             beforeItems = List.copyOf(beforeItems);
@@ -62,8 +85,19 @@ public sealed interface PendingSessionWrite
 
     record CompactionPending(String sessionId, int alreadyPersistedCount, int persistedItemCount,
                              String reasoningItemIdPolicy,
-                             TerminalToolFinalization terminalToolFinalization)
+                             TerminalToolFinalization terminalToolFinalization,
+                             @com.fasterxml.jackson.annotation.JsonInclude(
+                                     com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                             HandoffInput handoffInput)
             implements PendingSessionWrite {
+        /** A compaction that carries no handoff input. */
+        public CompactionPending(String sessionId, int alreadyPersistedCount, int persistedItemCount,
+                                 String reasoningItemIdPolicy,
+                                 TerminalToolFinalization terminalToolFinalization) {
+            this(sessionId, alreadyPersistedCount, persistedItemCount, reasoningItemIdPolicy,
+                    terminalToolFinalization, null);
+        }
+
         public CompactionPending {
             sessionId = Objects.requireNonNull(sessionId);
             if (alreadyPersistedCount < 0 || persistedItemCount <= alreadyPersistedCount) {

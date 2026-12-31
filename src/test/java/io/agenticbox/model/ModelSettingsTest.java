@@ -3,6 +3,8 @@ package io.agenticbox.model;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.agenticbox.error.UserError;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -163,5 +165,51 @@ class ModelSettingsTest {
         assertFalse(roundTripped.store());
         assertEquals(original.promptCacheRetention(), roundTripped.promptCacheRetention());
         assertTrue(roundTripped.preserveRawUsage());
+    }
+
+    @Test
+    void toJsonEmitsEveryReferenceKeyAndFromMapRoundTrips() {
+        ModelSettings settings = ModelSettings.fromMap(Map.ofEntries(
+            Map.entry("timeoutMs", 5_000),
+            Map.entry("temperature", 0.3),
+            Map.entry("topP", 0.9),
+            Map.entry("frequencyPenalty", 0.1),
+            Map.entry("presencePenalty", 0.2),
+            Map.entry("toolChoice", "auto"),
+            Map.entry("parallelToolCalls", true),
+            Map.entry("truncation", "auto"),
+            Map.entry("maxTokens", 512),
+            Map.entry("store", false),
+            Map.entry("promptCacheRetention", "24h"),
+            Map.entry("promptCacheOptions", Map.of("mode", "explicit", "ttl", "30m")),
+            Map.entry("contextManagement", List.of(Map.of("type", "compaction", "compactThreshold", 1000))),
+            Map.entry("reasoning", Map.of("effort", "high", "context", "all_turns", "summary", "auto")),
+            Map.entry("text", Map.of("verbosity", "low")),
+            Map.entry("providerData", Map.of("vendor", "x")),
+            Map.entry("preserveRawUsage", true)));
+
+        ObjectNode json = settings.toJson();
+        for (String key : List.of("timeoutMs", "temperature", "topP", "frequencyPenalty",
+                "presencePenalty", "toolChoice", "parallelToolCalls", "truncation", "maxTokens",
+                "store", "promptCacheRetention", "promptCacheOptions", "contextManagement",
+                "reasoning", "text", "providerData", "preserveRawUsage")) {
+            assertTrue(json.has(key), "missing " + key);
+        }
+        assertEquals("high", json.get("reasoning").get("effort").asText());
+        assertEquals("compaction", json.get("contextManagement").get(0).get("type").asText());
+        assertEquals(5_000L, json.get("timeoutMs").asLong());
+        assertFalse(json.get("store").asBoolean());
+    }
+
+    @Test
+    void fromMapIgnoresUnknownKeysAndCoercesNumbers() {
+        ModelSettings settings = ModelSettings.fromMap(Map.of(
+            "temperature", 1,
+            "maxTokens", 42.0,
+            "unknownKey", "ignored"));
+
+        assertEquals(1.0, settings.temperature());
+        assertEquals(42, settings.maxTokens());
+        assertNull(settings.toolChoice());
     }
 }

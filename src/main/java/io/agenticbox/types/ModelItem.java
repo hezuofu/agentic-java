@@ -1215,6 +1215,14 @@ public sealed interface ModelItem extends ItemBase {
      * Parses a protocol item by its {@code role} (messages) or {@code type} discriminator.
      * Missing role/type raises {@link IllegalArgumentException}.
      */
+    /**
+     * Public decoding entry for callers outside this package: parses one protocol item from its
+     * JSON form by {@code role} or {@code type}.
+     */
+    public static ModelItem decode(JsonNode node) {
+        return fromJson(node);
+    }
+
     static ModelItem fromJson(JsonNode node) {
         String role = TypesJson.optText(node, "role");
         if (role != null) {

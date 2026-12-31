@@ -1,6 +1,8 @@
 package io.agenticbox.sandbox.mount;
 
 import io.agenticbox.sandbox.error.SandboxMountConfigError;
+import io.agenticbox.sandbox.manifest.Manifest;
+import io.agenticbox.sandbox.manifest.ManifestRecords;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -18,10 +20,10 @@ import java.util.TreeSet;
  * rejection, marker validation and the "credential file must not point at a serialized manifest
  * entry" cross-check.
  *
- * <p><b>Not implemented yet</b> (deliberately, to avoid pretending): typed-mount opaque
- * {@code config} topology comparison, {@code manifestHasNonResumableMountAuthority} detection (the
- * marker is only propagated), and the {@code rebindPersistedMountCredentials} / live-authority
- * families.
+ * <p><b>Delegated</b>: the opaque-{@code config} topology comparison and the non-resumable-authority
+ * detection live in {@link MountAuthorityAnalyzer} ({@code mountRecordHasOpaqueConfig},
+ * {@code recordHasNonResumableAuthority}); this class calls them when building redaction metadata.
+ * The {@code rebindPersistedMountCredentials} family lives in {@code LiveMountAuthority}.
  */
 public final class MountCredentialSanitizer {
 
@@ -97,6 +99,89 @@ public final class MountCredentialSanitizer {
         return MountCredentialFields.configuredFields(entry);
     }
 
+    /** Result of {@link #sanitizeEnvironmentForPersistence}. */
+    public record PersistedEnvironment(Manifest manifest, Map<String, String> environment) {}
+
+    /**
+     * Environment names that act as mount credentials and therefore must not be persisted. Mirrors
+     * {@code mountCredentialEnvironmentNamesForPersistence}: only in-container style strategies are
+     * considered, and the S3/GCS name families are used per mount type.
+     */
+    public static Set<String> credentialEnvironmentNamesForPersistence(
+        Manifest manifest, Map<String, String> environment
+    ) {
+        Set<String> names = new LinkedHashSet<>();
+        if (manifest == null) {
+            return names;
+        }
+        Map<String, String> extra = environment == null ? Map.of() : environment;
+        Set<String> configured = new LinkedHashSet<>(manifest.environment().keySet());
+        configured.addAll(extra.keySet());
+        for (var target : manifest.mountTargets()) {
+            Map<String, Object> entry = ManifestRecords.serializeEntry(target.entry());
+            if (!MountCredentialFields.looksLikeMount(entry)
+                || !MountCredentialFields.ENVIRONMENT_CREDENTIAL_STRATEGIES
+                    .contains(MountCredentialFields.strategyType(entry))) {
+                continue;
+            }
+            if (MountCredentialFields.usesRcloneEnvironment(entry)) {
+                for (String name : configured) {
+                    if ("RCLONE_CONFIG".equals(name) || name.startsWith("RCLONE_CONFIG_")) {
+                        names.add(name);
+                    }
+                }
+            }
+            String type = String.valueOf(entry.get("type"));
+            if ("s3_mount".equals(type) || "r2_mount".equals(type) || "s3_files_mount".equals(type)) {
+                for (String name : MountCredentialFields.S3_MOUNT_ENVIRONMENT_NAMES) {
+                    if (configured.contains(name)) {
+                        names.add(name);
+                    }
+                }
+                for (String name : MountCredentialFields.S3_MOUNT_BROAD_ENVIRONMENT_NAMES) {
+                    if (configured.contains(name)) {
+                        names.add(name);
+                    }
+                }
+            }
+            if ("gcs_mount".equals(type)) {
+                for (String name : MountCredentialFields.GCS_MOUNT_ENVIRONMENT_NAMES) {
+                    if (configured.contains(name)) {
+                        names.add(name);
+                    }
+                }
+            }
+        }
+        return names;
+    }
+
+    /**
+     * Blanks mount-credential environment values before persisting: the provided environment map
+     * loses those names, and matching manifest environment entries become empty + ephemeral (keeping
+     * their description). Mirrors {@code sanitizeMountCredentialEnvironmentForPersistence}.
+     */
+    public static PersistedEnvironment sanitizeEnvironmentForPersistence(
+        Manifest manifest, Map<String, String> environment
+    ) {
+        Map<String, String> source = environment == null ? Map.of() : environment;
+        Set<String> credentialNames = credentialEnvironmentNamesForPersistence(manifest, source);
+        Map<String, String> sanitizedEnvironment = new LinkedHashMap<>(source);
+        var builder = manifest.toBuilder();
+        for (String name : credentialNames) {
+            sanitizedEnvironment.remove(name);
+            var value = manifest.environment().get(name);
+            if (value != null) {
+                builder.putEnvironment(name, new io.agenticbox.sandbox.manifest.Environment(
+                    "",
+                    null,
+                    true,
+                    value.description()
+                ));
+            }
+        }
+        return new PersistedEnvironment(builder.build(), sanitizedEnvironment);
+    }
+
     /** Result of {@link #sanitizeRecord(Map)}. */
     public record SanitizeResult(Map<String, Object> record, List<String> credentialPaths) {}
 
@@ -147,8 +232,10 @@ public final class MountCredentialSanitizer {
                     null
                 );
             }
-            @SuppressWarnings("unchecked")
-            Map<String, Object> entryMap = (Map<String, Object>) rawEntry;
+            // Redaction deletes credential fields in place, so each entry is replaced by a writable copy;
+            // a caller-supplied Map.of(...) record would otherwise throw on remove().
+            Map<String, Object> entryMap = MountCredentialFields.mutableCopy(rawEntry);
+            entries.put(entry.getKey(), entryMap);
             String path = prefix.isEmpty() ? entry.getKey() : prefix + "/" + entry.getKey();
             if (MountCredentialFields.looksLikeMount(entryMap)) {
                 List<String> fields = MountCredentialFields.configuredFields(entryMap);
@@ -167,8 +254,8 @@ public final class MountCredentialSanitizer {
                         null
                     );
                 }
-                @SuppressWarnings("unchecked")
-                Map<String, Object> children = (Map<String, Object>) childrenMap;
+                Map<String, Object> children = MountCredentialFields.mutableCopy(childrenMap);
+                entryMap.put("children", children);
                 sanitizeEntryMapping(children, path, credentialPaths);
             }
         }

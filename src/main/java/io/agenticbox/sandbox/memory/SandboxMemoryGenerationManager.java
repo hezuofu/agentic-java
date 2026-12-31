@@ -1,7 +1,12 @@
 package io.agenticbox.sandbox.memory;
 
 import io.agenticbox.error.UserError;
+import io.agenticbox.sandbox.runtime.SandboxSpans;
+import io.agenticbox.sandbox.runtime.SessionLifecycle;
 import io.agenticbox.sandbox.session.SandboxSession;
+import io.agenticbox.tracing.Span;
+import io.agenticbox.tracing.SpanData;
+import io.agenticbox.tracing.Trace;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -11,6 +16,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
+import java.util.function.Function;
 
 /**
  * Owns memory generation for one session/layout pair. Mirrors
@@ -38,8 +45,10 @@ public final class SandboxMemoryGenerationManager {
     private final String generationSignature;
     private SandboxMemoryPhaseRunner runner;
     private SandboxMemoryStore store;
+    private MemoryStore backingStore;
     private String runAs;
     private final Set<String> pendingRolloutIds = new LinkedHashSet<>();
+    private final Runnable unregisterPreStopHook;
     private boolean flushing;
     private boolean stopped;
     private List<Throwable> lastFlushFailures = List.of();
@@ -53,7 +62,8 @@ public final class SandboxMemoryGenerationManager {
         SandboxMemoryGenerateConfig config,
         String runAs,
         SandboxMemoryPhaseRunner runner,
-        SandboxMemoryStore store
+        SandboxMemoryStore store,
+        MemoryStore backingStore
     ) {
         this.session = session;
         this.layout = layout;
@@ -62,6 +72,9 @@ public final class SandboxMemoryGenerationManager {
         this.runAs = runAs;
         this.runner = runner;
         this.store = store;
+        this.backingStore = backingStore;
+        // Generation runs when the session is cleaned up, the same hook point the reference uses.
+        this.unregisterPreStopHook = SessionLifecycle.register(session, this::flush);
     }
 
     /**
@@ -76,6 +89,23 @@ public final class SandboxMemoryGenerationManager {
         String runAs,
         SandboxMemoryPhaseRunner runner,
         SandboxMemoryStore store
+    ) {
+        return getOrCreate(session, layout, config, runAs, runner, store, null);
+    }
+
+    /**
+     * Same as {@link #getOrCreate(SandboxSession, SandboxMemoryLayout, SandboxMemoryGenerateConfig,
+     * String, SandboxMemoryPhaseRunner, SandboxMemoryStore)} but with the memory capability's backing
+     * store, so queued rollout files are mirrored the way the reference's storage does.
+     */
+    public static synchronized SandboxMemoryGenerationManager getOrCreate(
+        SandboxSession session,
+        SandboxMemoryLayout layout,
+        SandboxMemoryGenerateConfig config,
+        String runAs,
+        SandboxMemoryPhaseRunner runner,
+        SandboxMemoryStore store,
+        MemoryStore backingStore
     ) {
         if (session == null) {
             throw new IllegalArgumentException("memory generation requires a session");
@@ -96,7 +126,7 @@ public final class SandboxMemoryGenerationManager {
             if (existing.manager().isStopped()) {
                 registry.remove(normalized.key());
             } else {
-                existing.manager().updateRuntimeContext(runAs, runner, store);
+                existing.manager().updateRuntimeContext(runAs, runner, store, backingStore);
                 return existing.manager();
             }
         }
@@ -119,7 +149,7 @@ public final class SandboxMemoryGenerationManager {
         }
 
         SandboxMemoryGenerationManager manager =
-            new SandboxMemoryGenerationManager(session, normalized, config, runAs, runner, store);
+            new SandboxMemoryGenerationManager(session, normalized, config, runAs, runner, store, backingStore);
         registry.put(normalized.key(), new Entry(manager, normalized, manager.generationSignature));
         return manager;
     }
@@ -149,9 +179,17 @@ public final class SandboxMemoryGenerationManager {
     public synchronized void updateRuntimeContext(
         String runAs, SandboxMemoryPhaseRunner runner, SandboxMemoryStore store
     ) {
+        updateRuntimeContext(runAs, runner, store, this.backingStore);
+    }
+
+    public synchronized void updateRuntimeContext(
+        String runAs, SandboxMemoryPhaseRunner runner, SandboxMemoryStore store,
+        MemoryStore backingStore
+    ) {
         this.runAs = runAs;
         this.runner = runner;
         this.store = store;
+        this.backingStore = backingStore;
     }
 
     public synchronized String runAs() {
@@ -167,6 +205,55 @@ public final class SandboxMemoryGenerationManager {
             throw new IllegalArgumentException("memory rollout id must not be blank");
         }
         pendingRolloutIds.add(rolloutId);
+    }
+
+    /**
+     * Writes one finished turn to {@code <sessionsDir>/<rolloutId>.jsonl} and queues it for the next
+     * flush. Mirrors {@code enqueueState} in {@code memory/generation.ts}: the rollout id is the first
+     * non-empty of conversation / SDK session / group, then the fallback, and the whole write runs
+     * inside a {@code sandbox.memory.enqueue_rollout} span.
+     *
+     * @param source turn snapshot; the caller applies any input override before building it
+     * @param fallbackRolloutId id used when none of the identities is present
+     * @param tracingParent {@code Span} or {@code Trace} to parent the span under, or null
+     */
+    public synchronized void enqueueState(
+        SandboxMemoryRollouts.RolloutSource source,
+        String conversationId,
+        String sdkSessionId,
+        String groupId,
+        String fallbackRolloutId,
+        Object tracingParent
+    ) {
+        if (config == null || stopped) {
+            return;
+        }
+        String rolloutId = SandboxMemoryRollouts.resolveRolloutId(
+            conversationId, sdkSessionId, groupId,
+            fallbackRolloutId == null ? UUID.randomUUID().toString() : fallbackRolloutId);
+        MemoryRolloutPayload payload = SandboxMemoryRollouts.buildPayload(source, rolloutId);
+        String transcriptPath = layout.sessionsDir() + "/" + rolloutId + ".jsonl";
+
+        runWithSpan("sandbox.memory.enqueue_rollout", Map.of("rollout_id", rolloutId),
+            tracingParent, span -> {
+                SandboxMemoryStorage storage =
+                    new SandboxMemoryStorage(session, backingStore, runAs);
+                storage.ensureLayout(layout);
+                storage.appendJsonl(transcriptPath, payload.toJson());
+                pendingRolloutIds.add(rolloutId);
+                return null;
+            });
+    }
+
+    private static <T> T runWithSpan(String name, Map<String, Object> data, Object parent,
+        Function<Span<SpanData.CustomSpanData>, T> fn) {
+        if (parent instanceof Span<?> span) {
+            return SandboxSpans.withSandboxSpan(name, data, fn, span);
+        }
+        if (parent instanceof Trace trace) {
+            return SandboxSpans.withSandboxSpan(name, data, fn, trace);
+        }
+        return SandboxSpans.withSandboxSpan(name, data, fn);
     }
 
     /**
@@ -234,6 +321,9 @@ public final class SandboxMemoryGenerationManager {
     }
 
     private void unregister() {
+        if (unregisterPreStopHook != null) {
+            unregisterPreStopHook.run();
+        }
         LinkedHashMap<String, Entry> registry = MANAGERS.get(session);
         if (registry == null) {
             return;

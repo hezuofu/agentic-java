@@ -54,6 +54,37 @@ class ManifestRecordsTest {
             .build();
     }
 
+    /** Recursively makes a record read-only, the way a JSON parser or a caller fixture may hand it over. */
+    private static Object freeze(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            Map<Object, Object> copy = new java.util.LinkedHashMap<>();
+            map.forEach((key, item) -> copy.put(key, freeze(item)));
+            return java.util.Collections.unmodifiableMap(copy);
+        }
+        if (value instanceof List<?> list) {
+            List<Object> copy = new java.util.ArrayList<>(list.size());
+            for (Object item : list) {
+                copy.add(freeze(item));
+            }
+            return java.util.Collections.unmodifiableList(copy);
+        }
+        return value;
+    }
+
+    @Test
+    void aReadOnlyRecordDeserializesWithoutMutatingTheCallersMaps() {
+        @SuppressWarnings("unchecked")
+        Map<String, Object> frozen =
+            (Map<String, Object>) freeze(ManifestRecords.serialize(sampleManifest()).record());
+
+        Manifest restored = ManifestRecords.deserialize(frozen);
+
+        assertEquals("/workspace", restored.root());
+        assertTrue(restored.entries().get("bucket") instanceof S3MountEntry,
+            "a read-only input is copied before credential fields are deleted");
+        assertNull(((S3MountEntry) restored.entries().get("bucket")).accessKeyId());
+    }
+
     @Test
     void serializesTheStableManifestShape() {
         ManifestRecords.SerializedManifest serialized = ManifestRecords.serialize(sampleManifest());

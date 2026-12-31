@@ -92,6 +92,11 @@ public final class LiveMountAuthority {
         PERSISTED_TOPOLOGY_MANIFESTS.add(manifest);
     }
 
+    /** True when {@code manifest} came out of persisted session state rather than a live create. */
+    public static synchronized boolean isPersistedMountTopology(Manifest manifest) {
+        return manifest != null && PERSISTED_TOPOLOGY_MANIFESTS.contains(manifest);
+    }
+
     /** Records the logical paths whose credentials were redacted before persistence. */
     public static synchronized void recordPendingMountCredentialPaths(Manifest manifest,
                                                                       List<String> paths) {
@@ -104,6 +109,40 @@ public final class LiveMountAuthority {
     /** The logical paths whose credentials were redacted when {@code manifest} was persisted. */
     public static synchronized List<String> pendingMountCredentialPaths(Manifest manifest) {
         return PENDING_CREDENTIAL_PATHS.getOrDefault(manifest, List.of());
+    }
+
+    /**
+     * Builds the manifest a freshly created session is trusted with: the session keeps its own root,
+     * entries, users, groups and extra grants, while the environment, the remote-mount command
+     * allowlist and the credential-exposure policy come from the caller's trusted manifest.
+     * Mirrors {@code manifestWithTrustedRuntimePolicies} in {@code runtime/manager.ts}.
+     *
+     * <p>The split exists because a provider may add its own entries while still reporting the
+     * environment it was given; taking the environment from the runner's manifest keeps the runtime
+     * policies — and therefore credential authority — comparable on later resumes.</p>
+     */
+    public static Manifest manifestWithTrustedRuntimePolicies(
+        Manifest manifest, Manifest trustedManifest
+    ) {
+        java.util.Objects.requireNonNull(manifest, "manifest");
+        java.util.Objects.requireNonNull(trustedManifest, "trustedManifest");
+        Manifest.Builder builder = Manifest.builder()
+            .version(manifest.version())
+            .root(manifest.root())
+            .entries(new LinkedHashMap<>(manifest.entries()))
+            .environment(new LinkedHashMap<>(trustedManifest.environment()))
+            .users(List.copyOf(manifest.users()))
+            .groups(List.copyOf(manifest.groups()))
+            .extraPathGrants(manifest.extraPathGrants().stream()
+                .map(io.agenticbox.sandbox.pathgrants.SandboxPathGrantInit::from)
+                .toList())
+            .remoteMountCommandAllowlist(List.copyOf(trustedManifest.remoteMountCommandAllowlist()));
+        Manifest merged = builder.build();
+        Map<String, Set<String>> policy = trustedManifest.inContainerMountCredentialExposurePolicy();
+        if (!policy.isEmpty()) {
+            merged = merged.replaceInContainerMountCredentialExposurePolicy(policy);
+        }
+        return merged;
     }
 
     /**

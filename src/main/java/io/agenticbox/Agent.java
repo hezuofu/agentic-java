@@ -260,6 +260,21 @@ public final class Agent {
         public Handoff(String name, String description, String target) {
             this(new Model.ToolSpec(name, description, objectSchema()), target, null, null, null);
         }
+
+        /**
+         * Field overrides standing in for the TypeScript {@code clone(overrides)} /
+         * {@code HandoffCloneOptions}: a null argument keeps the current value, mirroring the
+         * optional {@code agentName}/{@code toolName}/{@code onInvokeHandoff}/{@code isEnabled}
+         * keys.
+         */
+        public Handoff cloneWith(Model.ToolSpec newSpec, String newTarget, Guardrail newOnHandoff,
+                                 HistoryFilter newFilter, EnabledPolicy newEnabled) {
+            return new Handoff(newSpec == null ? spec : newSpec,
+                    newTarget == null ? target : newTarget,
+                    newOnHandoff == null ? onHandoff : newOnHandoff,
+                    newFilter == null ? filter : newFilter,
+                    newEnabled == null ? enabled : newEnabled);
+        }
     }
 
     /** Input passed to a structured agent-as-tool input builder. */
@@ -397,8 +412,16 @@ public final class Agent {
     final JsonNode outputSchema, settings;
     final io.agenticbox.model.ModelSettings modelSettings;
     final ToolUse toolUse;
+    final io.agenticbox.tool.ToolUseBehavior toolUseBehavior;
     final List<MCPServer> mcpServers;
     final McpConfig mcpConfig;
+    /** Rewrites the prepared model input before every call; null when the agent does not filter. */
+    final io.agenticbox.runner.CallModelInputFilter callModelInputFilter;
+    /**
+     * Whether a hint-free tool choice is requested once this agent has used tools, so a provider
+     * cannot keep reusing a stale {@code tool_choice} across turns. Defaults to true.
+     */
+    final boolean resetToolChoice;
 
     private Agent(Builder b) {
         name = b.name; instructions = b.instructions; modelName = b.modelName; model = b.model;
@@ -408,11 +431,41 @@ public final class Agent {
         typedOutputGuards = List.copyOf(b.typedOutputGuards);
         outputSchema = Model.copy(b.outputSchema); settings = Model.copy(b.settings);
         modelSettings = b.modelSettings; toolUse = b.toolUse;
+        toolUseBehavior = b.toolUseBehavior;
         mcpServers = List.copyOf(b.mcpServers);
         mcpConfig = b.mcpConfig == null ? McpConfig.DEFAULT : b.mcpConfig;
+        callModelInputFilter = b.callModelInputFilter;
+        resetToolChoice = b.resetToolChoice;
         Schemas.compile(outputSchema);
     }
     public String name() { return name; }
+
+    /** The call-model input filter, or {@code null} when the prepared input is sent unchanged. */
+    public io.agenticbox.runner.CallModelInputFilter callModelInputFilter() { return callModelInputFilter; }
+    /**
+     * The custom tool-use behavior, or {@code null} when the agent uses the declarative
+     * {@link ToolUse} mode. Exposed on the agent rather than the run loop so a caller can read
+     * the effective policy before starting a run.
+     */
+    public io.agenticbox.tool.ToolUseBehavior toolUseBehavior() { return toolUseBehavior; }
+    public ToolUse toolUse() { return toolUse; }
+
+    /**
+     * Whether the run stops after the first completed tool call. Mirrors the TypeScript
+     * {@code stopOnFirstTool} branch: an explicit behavior wins, and a custom function is
+     * resolved per tool batch rather than up front, so it is reported as {@code false} here.
+     */
+    public boolean stopsOnFirstTool() {
+        // The behavior reports its own declarative kind, so this no longer depends on holding the
+        // same singleton instance the factory returned.
+        if (toolUseBehavior != null) {
+            return io.agenticbox.tool.ToolUseBehaviors.STOP_ON_FIRST_TOOL
+                    .equals(toolUseBehavior.kind());
+        }
+        return toolUse == ToolUse.FIRST_RESULT_AS_FINAL;
+    }
+    /** Whether the run loop drops a stale {@code tool_choice} after this agent used tools. */
+    public boolean resetToolChoice() { return resetToolChoice; }
     public List<MCPServer> mcpServers() { return mcpServers; }
     public McpConfig mcpConfig() { return mcpConfig; }
     public static Builder builder(String name) { return new Builder(name); }
@@ -424,9 +477,26 @@ public final class Agent {
         private JsonNode outputSchema, settings;
         private io.agenticbox.model.ModelSettings modelSettings;
         private ToolUse toolUse = ToolUse.CONTINUE;
+        private io.agenticbox.tool.ToolUseBehavior toolUseBehavior;
         private final Map<String, Action> actions = new LinkedHashMap<>();
         private final java.util.ArrayList<MCPServer> mcpServers = new java.util.ArrayList<>();
         private McpConfig mcpConfig = McpConfig.DEFAULT;
+        private io.agenticbox.runner.CallModelInputFilter callModelInputFilter;
+        private boolean resetToolChoice = true;
+        /** Overrides whether tool usage clears a stale tool choice; the reference default is true. */
+        public Builder resetToolChoice(boolean value) { resetToolChoice = value; return this; }
+        /** Sets the filter that rewrites the prepared model input before every call. */
+        public Builder callModelInputFilter(io.agenticbox.runner.CallModelInputFilter filter) {
+            this.callModelInputFilter = Objects.requireNonNull(filter);
+            return this;
+        }
+
+        /** Removes a previously configured input filter. */
+        public Builder withoutCallModelInputFilter() {
+            this.callModelInputFilter = null;
+            return this;
+        }
+
         private final java.util.ArrayList<Guardrail> inputGuards = new java.util.ArrayList<>();
         private final java.util.ArrayList<Guardrail> outputGuards = new java.util.ArrayList<>();
         private final java.util.ArrayList<io.agenticbox.guardrail.Guardrails.InputDefinition> typedInputGuards =
@@ -448,6 +518,16 @@ public final class Agent {
             return this;
         }
         public Builder toolUse(ToolUse value) { toolUse = Objects.requireNonNull(value); return this; }
+
+        /**
+         * Installs a custom tool-use behavior, covering the TypeScript
+         * {@code { stopAtToolNames }} and function forms that {@link ToolUse} cannot express.
+         * When set, it takes precedence over {@link #toolUse(ToolUse)}.
+         */
+        public Builder toolUseBehavior(io.agenticbox.tool.ToolUseBehavior value) {
+            toolUseBehavior = Objects.requireNonNull(value);
+            return this;
+        }
         public Builder inputGuard(Guardrail value) { inputGuards.add(Objects.requireNonNull(value)); return this; }
         public Builder outputGuard(Guardrail value) { outputGuards.add(Objects.requireNonNull(value)); return this; }
         public Builder inputGuardrail(io.agenticbox.guardrail.Guardrails.InputDefinition value) {

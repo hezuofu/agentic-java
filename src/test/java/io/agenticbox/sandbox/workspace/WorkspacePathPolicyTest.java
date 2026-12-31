@@ -56,4 +56,30 @@ class WorkspacePathPolicyTest {
         assertThrows(SandboxInvalidManifestPathError.class,
                 () -> ro.resolve("/ro/x", true));
     }
+
+    @Test
+    void optionsRecordBuildsPolicyAndNormalisesGrants() {
+        WorkspacePathPolicy policy = WorkspacePathPolicy.of(WorkspacePathPolicyOptions.of(
+            "/workspace",
+            List.of(SandboxPathGrantInit.builder("/shared").readOnly(true).build())));
+
+        assertEquals("/workspace", policy.root());
+        assertEquals(1, policy.extraPathGrants().size());
+        assertEquals("/shared", policy.extraPathGrants().get(0).path());
+
+        ResolvedSandboxPath read = policy.resolve("/shared/data", ResolveSandboxPathOptions.READ);
+        assertEquals("/shared/data", read.path());
+        assertNotNull(read.grant());
+        assertThrows(SandboxInvalidManifestPathError.class,
+            () -> policy.resolve("/shared/data", ResolveSandboxPathOptions.WRITE));
+        assertEquals("/workspace/a", policy.resolve("a", ResolveSandboxPathOptions.READ).path());
+    }
+
+    @Test
+    void optionsRecordOmittingGrantsDefaultsToNone() {
+        WorkspacePathPolicy policy = WorkspacePathPolicy.of(WorkspacePathPolicyOptions.of("/workspace"));
+        assertTrue(policy.extraPathGrants().isEmpty());
+        assertThrows(SandboxInvalidManifestPathError.class,
+            () -> policy.resolve("/outside", ResolveSandboxPathOptions.READ));
+    }
 }

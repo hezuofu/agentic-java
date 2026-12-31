@@ -4,8 +4,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.agenticbox.error.UserError;
+import io.agenticbox.sandbox.entries.FileEntry;
 import io.agenticbox.sandbox.session.ExecCommandArgs;
 import io.agenticbox.sandbox.session.SandboxDirectoryEntry;
+import io.agenticbox.sandbox.session.SandboxEntryMaterializer;
 import io.agenticbox.sandbox.session.SandboxExecResult;
 import io.agenticbox.sandbox.session.SandboxSession;
 import java.nio.charset.StandardCharsets;
@@ -87,6 +89,35 @@ public final class SandboxMemoryStorage implements SandboxMemoryStore {
         ensureFile(joinRelativePaths(memoriesDir, "MEMORY.md"));
         if (!layout.summaryFile().isEmpty()) {
             ensureFile(joinRelativePaths(memoriesDir, layout.summaryFile()));
+        }
+    }
+
+    /**
+     * Copies every store file under {@code prefix} into the workspace, skipping paths that already
+     * exist there. Mirrors {@code hydrateFromStore} in {@code memory/storage.ts}: a store that cannot
+     * list, or a session that cannot materialize entries, is a no-op rather than an error.
+     */
+    public void hydrateFromStore(String prefix) {
+        if (backingStore == null || !(session instanceof SandboxEntryMaterializer materializer)) {
+            return;
+        }
+        List<String> files = backingStore.list(prefix);
+        if (files == null || files.isEmpty()) {
+            return;
+        }
+        List<String> sorted = new ArrayList<>(files);
+        sorted.sort(String::compareTo);
+        for (String filePath : sorted) {
+            String normalizedPath = normalizeRelativePath(filePath);
+            if (normalizedPath.isEmpty() || session.exists(normalizedPath)) {
+                continue;
+            }
+            byte[] payload = backingStore.read(filePath);
+            if (payload == null || payload.length == 0) {
+                continue;
+            }
+            materializer.materializeEntry(normalizedPath,
+                FileEntry.of(new String(payload, StandardCharsets.UTF_8)));
         }
     }
 
@@ -409,7 +440,7 @@ public final class SandboxMemoryStorage implements SandboxMemoryStore {
     }
 
     private static String shellQuote(String value) {
-        return "'" + value.replace("'", "'\"'\"'") + "'";
+        return io.agenticbox.sandbox.shared.ShellQuote.shellQuote(value);
     }
 
     private static String text(com.fasterxml.jackson.databind.JsonNode node, String field) {

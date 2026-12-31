@@ -168,7 +168,9 @@ public final class SessionLifecycle {
         }
         state.ran = true;
         Exception firstError = null;
-        for (SandboxSessionLifecycle.PreStopHook hook : state.hooks) {
+        // Snapshot the hooks: a hook that unregisters itself (memory generation does after flushing)
+        // would otherwise mutate the set mid-iteration.
+        for (SandboxSessionLifecycle.PreStopHook hook : new ArrayList<>(state.hooks)) {
             try {
                 hook.run();
             } catch (Exception error) {

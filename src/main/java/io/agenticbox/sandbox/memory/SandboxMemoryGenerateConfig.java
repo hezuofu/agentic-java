@@ -1,5 +1,6 @@
 package io.agenticbox.sandbox.memory;
 
+import io.agenticbox.model.ModelSettings;
 import io.agenticbox.sandbox.shared.StableJson;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -13,14 +14,25 @@ import java.util.Map;
  * @param extraPrompt extra instructions appended to both phases
  * @param maxRawMemoriesForConsolidation consolidation cap, defaults to 256 when null
  * @param phaseTwoMaxTurns turn budget for phase two, defaults to 500 when null
+ * @param phaseOneModelSettings model settings for phase one, or null for the model defaults
+ * @param phaseTwoModelSettings model settings for phase two, or null for the model defaults
  */
 public record SandboxMemoryGenerateConfig(
     String phaseOneModel,
     String phaseTwoModel,
     String extraPrompt,
     Integer maxRawMemoriesForConsolidation,
-    Integer phaseTwoMaxTurns
+    Integer phaseTwoMaxTurns,
+    ModelSettings phaseOneModelSettings,
+    ModelSettings phaseTwoModelSettings
 ) {
+
+    /** Config without per-phase model settings, matching the earlier five-field shape. */
+    public SandboxMemoryGenerateConfig(String phaseOneModel, String phaseTwoModel, String extraPrompt,
+                                      Integer maxRawMemoriesForConsolidation, Integer phaseTwoMaxTurns) {
+        this(phaseOneModel, phaseTwoModel, extraPrompt, maxRawMemoriesForConsolidation,
+            phaseTwoMaxTurns, null, null);
+    }
 
     public static final int DEFAULT_CONSOLIDATION_LIMIT = 256;
     public static final int DEFAULT_PHASE_TWO_MAX_TURNS = 500;
@@ -46,6 +58,10 @@ public record SandboxMemoryGenerateConfig(
         json.put("extraPrompt", extraPrompt);
         json.put("maxRawMemoriesForConsolidation", maxRawMemoriesForConsolidation);
         json.put("phaseTwoMaxTurns", phaseTwoMaxTurns);
+        json.put("phaseOneModelSettings",
+            phaseOneModelSettings == null ? null : phaseOneModelSettings.toJson());
+        json.put("phaseTwoModelSettings",
+            phaseTwoModelSettings == null ? null : phaseTwoModelSettings.toJson());
         return StableJson.stringify(json);
     }
 }

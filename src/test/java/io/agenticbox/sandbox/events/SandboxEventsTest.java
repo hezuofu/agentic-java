@@ -60,7 +60,7 @@ class SandboxEventsTest {
     @Test
     void jsonlSinkWritesOneLinePerEvent() throws Exception {
         List<String> lines = new ArrayList<>();
-        SandboxEventSink sink = SandboxEventSinks.jsonl(lines::add);
+        SandboxEventSink sink = SandboxEventSinks.jsonl((java.util.function.Consumer<String>) lines::add);
 
         sink.accept(SandboxEvent.start("exec", Map.of("cmd", "ls")));
         sink.accept(SandboxEvent.end("exec", null, 5L));

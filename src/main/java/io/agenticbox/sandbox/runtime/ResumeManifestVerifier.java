@@ -1,6 +1,7 @@
 package io.agenticbox.sandbox.runtime;
 
 import io.agenticbox.error.UserError;
+import io.agenticbox.sandbox.client.SandboxClient;
 import io.agenticbox.sandbox.entries.Entry;
 import io.agenticbox.sandbox.entries.MountStrategy;
 import io.agenticbox.sandbox.entries.TypedMount;
@@ -8,6 +9,7 @@ import io.agenticbox.sandbox.manifest.Manifest;
 import io.agenticbox.sandbox.manifest.Environment;
 import io.agenticbox.sandbox.manifest.ManifestMountTarget;
 import io.agenticbox.sandbox.mount.LiveMountAuthority;
+import io.agenticbox.sandbox.mount.MountSecurity;
 import io.agenticbox.sandbox.mount.MountCredentialSanitizer;
 import io.agenticbox.sandbox.pathgrants.SandboxPathGrant;
 import io.agenticbox.sandbox.pathgrants.SandboxPathGrantInit;
@@ -31,6 +33,33 @@ import java.util.TreeMap;
 public final class ResumeManifestVerifier {
 
     private ResumeManifestVerifier() {}
+
+    /**
+     * Lets the client rebind the trusted manifest before any resume guard runs, mirroring the
+     * reference's {@code resolveTrustedManifestForResume(client, manifest, options)}: a provider that
+     * keeps host paths or credentials of its own can rewrite them here, and the result — not the
+     * caller's copy — is what every later check compares against.
+     *
+     * <p>Credential boundaries are asserted on the resolved manifest, so a provider hook cannot widen
+     * what reaches the sandbox. A null trusted manifest stays null: whether that is fatal depends on
+     * the path (Docker refuses, others may not need one).</p>
+     *
+     * @return the resolved manifest, or null when there was none to resolve
+     * @throws io.agenticbox.error.UserError when the resolved manifest exposes credentials
+     */
+    public static Manifest resolveTrustedManifestForResume(SandboxClient client, Manifest trustedManifest) {
+        if (trustedManifest == null) {
+            return null;
+        }
+        Manifest resolved = client == null
+            ? trustedManifest
+            : client.resolveTrustedManifestForResume(trustedManifest);
+        if (resolved == null) {
+            resolved = trustedManifest;
+        }
+        MountSecurity.validateMountCredentialBoundaries(resolved);
+        return resolved;
+    }
 
     /**
      * Returns the manifest to resume with (the trusted one, so a caller cannot widen scope), or throws

@@ -113,7 +113,15 @@ public final class ManifestRecords {
         return record;
     }
 
-    static Map<String, Object> serializeEntry(Entry entry) {
+    /**
+     * The persisted record form of a single entry.
+     *
+     * <p>Public because mount security reuses it as the canonical field view of an
+     * entry: the credential readers in {@code MountCredentialFields} operate on
+     * records, and rebuilding a second, partial map elsewhere would let the two
+     * views drift apart.</p>
+     */
+    public static Map<String, Object> serializeEntry(Entry entry) {
         if (entry == null) {
             throw new SandboxMountConfigError("manifest entries must not be null", null);
         }
@@ -133,7 +141,9 @@ public final class ManifestRecords {
             return record;
         }
         if (entry instanceof FileEntry file) {
-            record.put("content", file.content());
+            record.put("content", file.bytes() != null
+                    ? serializedBase64Content(file.bytes())
+                    : file.content());
             return record;
         }
         if (entry instanceof LocalDirEntry localDir) {
@@ -266,7 +276,7 @@ public final class ManifestRecords {
             Permissions.DEFAULT_SANDBOX_ENTRY_PERMISSIONS);
         return switch (type) {
             case "dir" -> new DirEntry(common, deserializeEntries(mapOf(record.get("children"))));
-            case "file" -> new FileEntry(common, stringOf(record.get("content"), ""));
+            case "file" -> deserializeFileContent(common, record.get("content"));
             case "local_dir" -> new LocalDirEntry(common, stringOf(record.get("src"), ""));
             case "local_file" -> new LocalFileEntry(common, stringOf(record.get("src"), ""));
             case "git_repo" -> new GitRepoEntry(common,
@@ -564,6 +574,27 @@ public final class ManifestRecords {
 
     private static String stringOf(Object value, String fallback) {
         return value instanceof String text ? text : fallback;
+    }
+
+    /** Persists binary file content as {@code {type:'base64', data:...}}, as the reference does. */
+    private static Map<String, Object> serializedBase64Content(byte[] bytes) {
+        Map<String, Object> content = new LinkedHashMap<>();
+        content.put("type", "base64");
+        content.put("data", java.util.Base64.getEncoder().encodeToString(bytes));
+        return content;
+    }
+
+    /** Reads either a plain text content string or the base64 form back into a file entry. */
+    private static FileEntry deserializeFileContent(EntryCommon common, Object value) {
+        if (value instanceof String text) {
+            return new FileEntry(common, text);
+        }
+        if (value instanceof Map<?, ?> map && "base64".equals(map.get("type"))
+                && map.get("data") instanceof String data) {
+            return FileEntry.binary(common, java.util.Base64.getDecoder().decode(data));
+        }
+        throw new io.agenticbox.error.UserError(
+                "Persisted file content must be a string or a base64 object");
     }
 
     private static String nullableString(Object value) {

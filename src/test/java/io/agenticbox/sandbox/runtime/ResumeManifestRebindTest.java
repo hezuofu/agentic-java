@@ -28,8 +28,16 @@ import org.junit.jupiter.api.Test;
 class ResumeManifestRebindTest {
 
     private static S3MountEntry s3(String accessKey, String secret) {
+        return s3(accessKey, secret, "modal_cloud_bucket");
+    }
+
+    /**
+     * In-container mounts are refused at resume (their helper ran inside the old sandbox), so the
+     * rebind tests use a provider-native strategy that still carries credentials.
+     */
+    private static S3MountEntry s3(String accessKey, String secret, String strategy) {
         return new S3MountEntry(EntryCommon.empty(), "s3://bucket", "/mnt/bucket", false,
-            new MountStrategy("in_container", Map.of()), "bucket", null, null, null, null,
+            new MountStrategy(strategy, Map.of()), "bucket", null, null, null, null,
             accessKey, secret, null);
     }
 
@@ -89,6 +97,22 @@ class ResumeManifestRebindTest {
         assertThrows(io.agenticbox.sandbox.error.SandboxMountError.class,
             () -> manager.resumeSession("agent", "agent", state, manifest(s3(null, null))));
         assertNull(client.lastArgs);
+    }
+
+    @Test
+    void persistedInContainerMountsCannotBeResumed() {
+        Map<String, Object> record = recordOf(manifest(s3("AKIA", "secret", "in_container")));
+        SandboxSessionStateEnvelope state = new SandboxSessionStateEnvelope(
+            6, "fake", false, record, null, null, null, true, Map.of(),
+            Map.of(io.agenticbox.sandbox.mount.MountCredentialSanitizer.KEY_REDACTED_MOUNT_CREDENTIAL_PATHS,
+                List.of("bucket")));
+        RecordingResumeClient client = new RecordingResumeClient();
+        SandboxRuntimeManager manager = new SandboxRuntimeManager(client);
+
+        assertThrows(io.agenticbox.sandbox.error.SandboxMountError.class,
+            () -> manager.resumeSession("agent", "agent", state,
+                manifest(s3("AKIA", "secret", "in_container"))));
+        assertNull(client.lastArgs, "a refused resume never reaches the client");
     }
 
     @Test

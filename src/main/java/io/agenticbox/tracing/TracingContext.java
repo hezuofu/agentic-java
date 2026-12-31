@@ -100,6 +100,17 @@ public final class TracingContext {
         return storage.run(context, () -> wrapFunctionWithTraceLifecycle(callback, context, previous));
     }
 
+    /**
+     * Runs the callback inside an already created trace, mirroring {@code withTrace(trace, fn)}:
+     * a resumed run adopts the trace stored in its checkpoint so all of its spans share one trace.
+     */
+    public static <T> T withTrace(Trace trace, Function<Trace, T> callback) {
+        java.util.Objects.requireNonNull(trace, "trace");
+        ContextState context = new ContextState(trace, null, null, true);
+        ContextState previous = storage.getStore();
+        return storage.run(context, () -> wrapFunctionWithTraceLifecycle(callback, context, previous));
+    }
+
     /** Runs the callback with the existing active trace, or creates a new one. */
     public static <T> T getOrCreateTrace(Supplier<T> callback, TraceOptions options) {
         Trace currentTrace = getCurrentTrace();

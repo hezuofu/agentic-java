@@ -14,4 +14,14 @@ public interface SandboxEntryMaterializer {
 
     /** Copies {@code entry} to {@code path}, creating parent directories as needed. */
     void materializeEntry(String path, Entry entry);
+
+    /**
+     * Object-form {@code materializeEntry}, mirroring the reference's
+     * {@code MaterializeEntryArgs}. {@code runAs} is carried for backends with per-call identity
+     * support and ignored by this default, which binds identity at session level.
+     */
+    default void materializeEntry(MaterializeEntryArgs args) {
+        java.util.Objects.requireNonNull(args, "args");
+        materializeEntry(args.path(), args.entry());
+    }
 }

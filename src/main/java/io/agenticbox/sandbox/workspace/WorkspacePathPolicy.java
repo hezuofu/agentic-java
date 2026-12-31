@@ -60,6 +60,13 @@ public final class WorkspacePathPolicy {
         return new WorkspacePathPolicy(root, grants);
     }
 
+    /**
+     * Builds a policy from the option record, mirroring {@code new WorkspacePathPolicy(options)}.
+     */
+    public static WorkspacePathPolicy of(WorkspacePathPolicyOptions options) {
+        return fromInit(options.root(), options.extraPathGrants());
+    }
+
     public String root() {
         return root;
     }
@@ -100,6 +107,11 @@ public final class WorkspacePathPolicy {
 
         throw new SandboxInvalidManifestPathError(
                 "Sandbox path \"" + originalPath + "\" escapes the workspace root.");
+    }
+
+    /** Resolves a path with the TypeScript-style option record; {@code forWrite} defaults to false. */
+    public ResolvedSandboxPath resolve(String path, ResolveSandboxPathOptions options) {
+        return resolve(path, options != null && options.forWrite());
     }
 
     private SandboxPathGrant matchingGrant(String path) {

@@ -31,6 +31,41 @@ public class Trace {
         this.started = Boolean.TRUE.equals(options.started());
     }
 
+    /**
+     * Rebuilds a trace from its exported {@link #toJson()} form, mirroring how a resumed run
+     * restores the trace stored in its checkpoint. The restored trace has not been "started" in
+     * this process, so the invocation that adopts it re-announces it to processors.
+     */
+    public static Trace fromJson(JsonNode node, TracingProcessor processor) {
+        if (node == null || !node.isObject()) {
+            throw new IllegalArgumentException("Serialized trace must be an object");
+        }
+        JsonNode groupNode = node.get("group_id");
+        JsonNode metadataNode = node.get("metadata");
+        java.util.LinkedHashMap<String, JsonNode> metadata = new java.util.LinkedHashMap<>();
+        if (metadataNode != null && metadataNode.isObject()) {
+            var it = metadataNode.fields();
+            while (it.hasNext()) {
+                var entry = it.next();
+                metadata.put(entry.getKey(), entry.getValue());
+            }
+        }
+        TraceOptions options = new TraceOptions(
+                text(node, "id"),
+                text(node, "workflow_name"),
+                groupNode == null || groupNode.isNull() ? null : groupNode.asText(),
+                metadata.isEmpty() ? null : metadata,
+                null,
+                text(node, "tracing_api_key"));
+        return new Trace(options,
+                processor != null ? processor : Tracing.getGlobalTraceProvider().processor());
+    }
+
+    private static String text(JsonNode node, String key) {
+        JsonNode value = node.get(key);
+        return value == null || value.isNull() ? null : value.asText();
+    }
+
     public String type() {
         return type;
     }

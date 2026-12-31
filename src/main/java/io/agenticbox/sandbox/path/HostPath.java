@@ -64,6 +64,11 @@ public final class HostPath {
     private static String relativize(Path root, Path path) {
         Path normalizedRoot = root.toAbsolutePath().normalize();
         Path normalizedPath = path.toAbsolutePath().normalize();
-        return normalizedRoot.relativize(normalizedPath).toString();
+        try {
+            return normalizedRoot.relativize(normalizedPath).toString();
+        } catch (IllegalArgumentException differentRoots) {
+            // Different drives/roots on this host cannot be related; treat it as an escape.
+            return "..";
+        }
     }
 }

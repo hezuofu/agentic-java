@@ -99,7 +99,7 @@ public final class RunProcess {
         return "process failed";
     }
 
-    private static Thread drainAsync(InputStream in, BoundedOutput out) {
+    static Thread drainAsync(InputStream in, BoundedOutput out) {
         Thread thread = new Thread(() -> {
             byte[] buffer = new byte[8192];
             int read;
@@ -146,6 +146,14 @@ public final class RunProcess {
 
         synchronized String text() {
             return buffer.toString(StandardCharsets.UTF_8);
+        }
+
+        /** Returns everything captured so far and empties the buffer. */
+        synchronized String drain() {
+            String out = buffer.toString(StandardCharsets.UTF_8);
+            buffer.reset();
+            bytes = 0;
+            return out;
         }
     }
 }

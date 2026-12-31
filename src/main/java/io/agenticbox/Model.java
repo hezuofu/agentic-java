@@ -20,10 +20,25 @@ public interface Model {
         return null;
     }
 
+    /**
+     * Who owns the settings defaults: {@link #STANDARD} lets the run layer apply the resolved model's
+     * family defaults, while {@link #ADAPTER} means the adapter already applies them and the run must
+     * not add any of its own. Mirrors the reference's {@code modelSettingsPolicy}.
+     */
+    default SettingsPolicy settingsPolicy() { return SettingsPolicy.STANDARD; }
+
+    /** The two owners of model-settings defaults. */
+    enum SettingsPolicy { STANDARD, ADAPTER }
+
     @FunctionalInterface
     interface Provider { Model resolve(String name); }
 
-    enum Kind { SYSTEM, USER, ASSISTANT, TOOL_CALL, TOOL_RESULT }
+    /**
+     * The legacy item kinds. {@link Kind#OTHER} carries a protocol item the legacy model has no
+     * vocabulary for (reasoning, compaction, tool-search, hosted and programmatic calls); its
+     * {@code data} is the exact protocol JSON, so {@code ItemBridge} can hand the typed item back.
+     */
+    enum Kind { SYSTEM, USER, ASSISTANT, TOOL_CALL, TOOL_RESULT, OTHER }
 
     record Item(Kind kind, String id, String name, JsonNode data) {
         public Item {
@@ -43,7 +58,33 @@ public interface Model {
         public static Item assistant(JsonNode value) { return new Item(Kind.ASSISTANT, null, null, value); }
     }
 
-    enum ToolAllowedCaller { DIRECT, PROGRAMMATIC }
+    /**
+     * Controls whether a tool may be called directly by the model or from a Programmatic Tool
+     * Calling program. Mirrors {@code ToolAllowedCaller} in {@code utils/toolCallers.ts}; the
+     * same vocabulary as {@link io.agenticbox.tools.hosted.ToolAllowedCaller}, but kept nested
+     * here because a tool spec is a request-level shape.
+     */
+    enum ToolAllowedCaller {
+        DIRECT("direct"),
+        PROGRAMMATIC("programmatic");
+
+        private final String wire;
+
+        ToolAllowedCaller(String wire) {
+            this.wire = wire;
+        }
+
+        public String wireValue() {
+            return wire;
+        }
+
+        public static ToolAllowedCaller fromWire(String value) {
+            for (ToolAllowedCaller caller : values()) {
+                if (caller.wire.equals(value)) return caller;
+            }
+            throw new IllegalArgumentException("Unsupported caller '" + value + "'");
+        }
+    }
 
     record ToolSpec(String name, String description, JsonNode inputSchema, boolean strict,
                     boolean deferLoading, JsonNode providerData,
@@ -109,7 +150,8 @@ public interface Model {
     record Request(String agent, String instructions, List<Item> history, List<ToolSpec> tools,
                    JsonNode outputSchema, JsonNode settings, Cancellation cancellation,
                    String previousResponseId, String conversationId,
-                   io.agenticbox.model.ModelTracing tracing, io.agenticbox.model.Prompt prompt) {
+                   io.agenticbox.model.ModelTracing tracing, io.agenticbox.model.Prompt prompt,
+                   io.agenticbox.runner.ToolNameCollisionPolicy toolNameCollisionPolicy) {
         public Request(String agent, String instructions, List<Item> history, List<ToolSpec> tools,
                        JsonNode outputSchema, JsonNode settings, Cancellation cancellation) {
             this(agent, instructions, history, tools, outputSchema, settings, cancellation, null, null);
@@ -120,6 +162,15 @@ public interface Model {
             this(agent, instructions, history, tools, outputSchema, settings, cancellation,
                     previousResponseId, conversationId, io.agenticbox.model.ModelTracing.DISABLED, null);
         }
+        /** A request whose tool name collisions are reported rather than rejected. */
+        public Request(String agent, String instructions, List<Item> history, List<ToolSpec> tools,
+                       JsonNode outputSchema, JsonNode settings, Cancellation cancellation,
+                       String previousResponseId, String conversationId,
+                       io.agenticbox.model.ModelTracing tracing, io.agenticbox.model.Prompt prompt) {
+            this(agent, instructions, history, tools, outputSchema, settings, cancellation,
+                    previousResponseId, conversationId, tracing, prompt,
+                    io.agenticbox.runner.ToolNameCollisionPolicy.DEFAULT);
+        }
         public Request {
             history = List.copyOf(history);
             tools = List.copyOf(tools);
@@ -127,6 +178,8 @@ public interface Model {
             settings = copy(settings);
             Objects.requireNonNull(cancellation);
             tracing = tracing == null ? io.agenticbox.model.ModelTracing.DISABLED : tracing;
+            toolNameCollisionPolicy = toolNameCollisionPolicy == null
+                    ? io.agenticbox.runner.ToolNameCollisionPolicy.DEFAULT : toolNameCollisionPolicy;
         }
         @Override public JsonNode outputSchema() { return copy(outputSchema); }
         @Override public JsonNode settings() { return copy(settings); }

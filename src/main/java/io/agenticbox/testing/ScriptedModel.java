@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 /**
@@ -46,9 +47,30 @@ public final class ScriptedModel implements Model {
 
     private final ArrayDeque<Step> steps = new ArrayDeque<>();
     private final ArrayList<Call> calls = new ArrayList<>();
+    private final Map<Exception, List<RetryRecord>> retryAdvice = new HashMap<>();
+
+    /** A retry-advice record captured when an error step fired. */
+    private record RetryRecord(Request request, boolean streamed, Object advice) {}
+
+    /** An error step that also carries optional retry advice. */
+    private record ErrorStep(Exception failure, Object advice) implements Step {
+        @Override
+        public Response execute(Call call, Consumer<String> delta) throws Exception {
+            throw failure;
+        }
+    }
 
     public ScriptedModel(Step... steps) {
         enqueue(steps);
+    }
+
+    /** Mirrors {@code scriptedModel(...)}: builds a model that replays the given steps. */
+    public static ScriptedModel scriptedModel(Step... steps) {
+        return new ScriptedModel(steps);
+    }
+
+    public static ScriptedModel scriptedModel(List<Step> steps) {
+        return new ScriptedModel(steps.toArray(Step[]::new));
     }
 
     public synchronized void enqueue(Step... additions) {
@@ -76,8 +98,13 @@ public final class ScriptedModel implements Model {
     /** Throws when the script still contains unconsumed steps. */
     public synchronized void assertExhausted() {
         if (!steps.isEmpty()) {
-            throw new IllegalStateException("Unconsumed model steps: " + steps.size());
+            throw new UnconsumedModelStepsException(steps.size());
         }
+    }
+
+    /** Mirrors {@code assertComplete()} from the reference. */
+    public void assertComplete() {
+        assertExhausted();
     }
 
     /** Creates a fixed response step (mirrors {@code modelResponse}). */
@@ -109,14 +136,28 @@ public final class ScriptedModel implements Model {
     /** Creates a failure step (mirrors {@code modelError}). */
     public static Step error(Exception failure) {
         Objects.requireNonNull(failure);
-        return (call, delta) -> {
-            throw failure;
-        };
+        return new ErrorStep(failure, null);
     }
 
     /** Creates a failure step (alias of {@link #error}). */
     public static Step modelError(Exception failure) {
         return error(failure);
+    }
+
+    /** Creates a failure step carrying fixed retry advice. */
+    public static Step modelError(Exception failure, ModelRetryAdvice advice) {
+        Objects.requireNonNull(failure);
+        return new ErrorStep(failure, advice);
+    }
+
+    /**
+     * Creates a failure step whose retry advice is derived from the failed request, mirroring the
+     * reference's function form of {@code ScriptedModelRetryAdvice}.
+     */
+    public static Step modelErrorWithAdvice(
+            Exception failure, Function<ModelRetryAdviceRequest, ModelRetryAdvice> advice) {
+        Objects.requireNonNull(failure);
+        return new ErrorStep(failure, advice);
     }
 
     /** Creates a responder step that derives its response from the recorded call. */
@@ -182,11 +223,74 @@ public final class ScriptedModel implements Model {
             step = steps.pollFirst();
         }
         if (step == null) {
-            throw new IllegalStateException("Unexpected model call at index " + call.index());
+            throw new UnexpectedModelCallException(call.index(), streamed);
+        }
+        if (step instanceof ErrorStep errorStep) {
+            rememberRetryAdvice(errorStep, request, streamed);
         }
         Response response = Objects.requireNonNull(step.execute(call, delta), "Scripted step returned no response");
         request.cancellation().check();
         return response;
+    }
+
+    /**
+     * Returns the retry advice recorded for a failed request, mirroring
+     * {@code ScriptedModel.getRetryAdvice}. Records are matched by error identity, then by the same
+     * request instance, then by shared call inputs, then by stream mode; a match is consumed.
+     */
+    @Override
+    public synchronized ModelRetryAdvice getRetryAdvice(ModelRetryAdviceRequest request) {
+        List<RetryRecord> records = retryAdvice.get(request.error());
+        if (records == null || records.isEmpty()) {
+            return null;
+        }
+        int index = indexOf(records,
+                r -> r.streamed == request.stream() && r.request == request.request());
+        if (index < 0) {
+            index = indexOf(records,
+                    r -> r.streamed == request.stream() && shareCallInputs(r.request, request.request()));
+        }
+        if (index < 0) {
+            index = indexOf(records, r -> r.streamed == request.stream());
+        }
+        if (index < 0) {
+            return null;
+        }
+        RetryRecord record = records.remove(index);
+        if (records.isEmpty()) {
+            retryAdvice.remove(request.error());
+        }
+        if (record.advice == null) {
+            return null;
+        }
+        if (record.advice instanceof Function<?, ?> function) {
+            @SuppressWarnings("unchecked")
+            Function<ModelRetryAdviceRequest, ModelRetryAdvice> derived =
+                    (Function<ModelRetryAdviceRequest, ModelRetryAdvice>) function;
+            return derived.apply(request);
+        }
+        return (ModelRetryAdvice) record.advice;
+    }
+
+    private void rememberRetryAdvice(ErrorStep step, Request request, boolean streamed) {
+        retryAdvice.computeIfAbsent(step.failure(), key -> new ArrayList<>())
+                .add(new RetryRecord(request, streamed, step.advice()));
+    }
+
+    private static int indexOf(List<RetryRecord> records, Predicate<RetryRecord> predicate) {
+        for (int i = 0; i < records.size(); i++) {
+            if (predicate.test(records.get(i))) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** Mirrors {@code requestsShareCallInputs}: the model inputs are the same objects. */
+    private static boolean shareCallInputs(Request recorded, Request advised) {
+        return recorded.history() == advised.history()
+                && recorded.settings() == advised.settings()
+                && recorded.tools() == advised.tools();
     }
 
     private static Response consumeStream(Call call, Iterable<StreamEvent> events, Consumer<String> delta)

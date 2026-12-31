@@ -65,7 +65,7 @@ class RunStateRecoveryTest {
     @Test void checkpointUsesVersionedJavaEnvelopeAndInterruptionStep() throws Exception {
         var fixture = fixture();
         var root = checkpoint(fixture);
-        assertEquals("1.27", root.get("$schemaVersion").asText());
+        assertEquals("1.28", root.get("$schemaVersion").asText());
         assertEquals("agentic-java-v1", root.get("dialect").asText());
         assertEquals("next_step_interruption", root.get("currentStepType").asText());
         assertEquals(0, root.get("currentTurnPersistedItemCount").asInt());
@@ -126,8 +126,7 @@ class RunStateRecoveryTest {
         }
     }
 
-    @Test void malformedPendingItemRangeInvalidatesCheckpointBeforeExecution() throws Exception {
-        var fixture = fixture();
+    @Test void malformedPendingItemRangeInvalidatesCheckpointBeforeExecution() throws Exception {        var fixture = fixture();
         var root = checkpoint(fixture);
         var pending = root.putObject("pendingSessionWrite");
         pending.put("phase", "append_ready");
@@ -141,6 +140,48 @@ class RunStateRecoveryTest {
         var failure = assertThrows(RunException.class, () -> fixture.runner.resume(
                 fixture.paused.checkpoint(), true, fixture.session, null, null));
         assertEquals(RunException.Kind.CHECKPOINT, failure.kind());
+        assertEquals(0, fixture.executions.get());
+    }
+
+    @Test void malformedBlockedSessionBoundaryInvalidatesCheckpointBeforeExecution() throws Exception {
+        for (int index : List.of(-1, 99)) {
+            var fixture = fixture();
+            var root = checkpoint(fixture);
+            root.put("blockedSessionStartIndex", index);
+            fixture.store.entries.put(fixture.paused.checkpoint(), JSON.writeValueAsString(root));
+
+            var failure = assertThrows(RunException.class, () -> fixture.runner.resume(
+                    fixture.paused.checkpoint(), true, fixture.session, null, null));
+            assertEquals(RunException.Kind.CHECKPOINT, failure.kind());
+            assertEquals(0, fixture.executions.get());
+        }
+    }
+
+    @Test void pendingAppendAlongsideAStatefulResponseIdInvalidatesCheckpoint() throws Exception {
+        var fixture = fixture();
+        installPendingAppend(fixture);
+        var root = checkpoint(fixture);
+        root.put("previousResponseId", "resp-1");
+        fixture.store.entries.put(fixture.paused.checkpoint(), JSON.writeValueAsString(root));
+
+        // The reference reports a structurally invalid pending write as a user error, so the precise
+        // message survives instead of collapsing into a generic checkpoint failure.
+        var failure = assertThrows(io.agenticbox.error.UserError.class, () -> fixture.runner.resume(
+                fixture.paused.checkpoint(), true, fixture.session, null, null));
+        assertEquals("RunState pending Session write is invalid.", failure.getMessage());
+        assertEquals(0, fixture.executions.get());
+    }
+
+    @Test void pendingAppendMustAgreeWithThePersistedItemCount() throws Exception {
+        var fixture = fixture();
+        installPendingAppend(fixture);
+        var root = checkpoint(fixture);
+        root.put("currentTurnPersistedItemCount", 1);
+        fixture.store.entries.put(fixture.paused.checkpoint(), JSON.writeValueAsString(root));
+
+        var failure = assertThrows(io.agenticbox.error.UserError.class, () -> fixture.runner.resume(
+                fixture.paused.checkpoint(), true, fixture.session, null, null));
+        assertEquals("RunState pending Session write is invalid.", failure.getMessage());
         assertEquals(0, fixture.executions.get());
     }
 }

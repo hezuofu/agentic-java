@@ -4,6 +4,7 @@ import io.agenticbox.sandbox.archive.SandboxArchiveLimits;
 import io.agenticbox.sandbox.manifest.Manifest;
 import io.agenticbox.sandbox.mount.MountSecurity;
 import io.agenticbox.sandbox.snapshot.SnapshotSpec;
+import java.util.Map;
 
 /**
  * Arguments accepted by {@link SandboxClient#create}. Mirrors
@@ -59,15 +60,16 @@ public record SandboxClientCreateArgs(SnapshotSpec snapshot, Manifest manifest,
      * <p>{@code clientEnvironmentPreparation} mirrors the
      * {@code environmentPreparation: 'client'} option. In TypeScript it makes the
      * environment-credential validation keep names whose manifest values are
-     * still unresolved references. The JVM validator only sees resolved values
-     * and currently ignores that distinction, so the flag is accepted and
-     * recorded on {@link NormalizedSandboxClientCreateArgs} but does not change
-     * the validation outcome yet.</p>
+     * still unresolved references; here it does the same through
+     * {@link MountSecurity#validateMountEnvironmentCredentialBoundaries(Manifest, Map, boolean)}:
+     * a resolver-backed value the caller has not resolved counts as deferred instead of missing, so
+     * a client-owned environment is not rejected as a half-configured credential.</p>
      */
     public NormalizedSandboxClientCreateArgs normalize(boolean clientEnvironmentPreparation) {
         Manifest normalizedManifest = manifest == null ? Manifest.builder().build() : manifest;
         MountSecurity.validateMountCredentialBoundaries(normalizedManifest);
-        MountSecurity.validateMountEnvironmentCredentialBoundaries(normalizedManifest, java.util.Map.of());
+        MountSecurity.validateMountEnvironmentCredentialBoundaries(
+                normalizedManifest, java.util.Map.of(), clientEnvironmentPreparation);
         return new NormalizedSandboxClientCreateArgs(normalizedManifest,
                 snapshot != null ? snapshot : options.snapshotOption(),
                 options,
